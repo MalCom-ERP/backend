@@ -229,7 +229,7 @@ class FourneeController extends Controller
                         'produit_id' => $produitId,
                         'boutique_id' => $boutiqueId,
                         'user_id' => $user?->id,
-                        'quantite' => (int) round($qty),
+                        'quantite' => round($qty, 3),
                         'type' => $typeOp === 'production' ? 'ajout' : 'retrait',
                         'prix_achat' => $coutUnitaire,
                         'prix_vente' => $prixVente,
@@ -255,6 +255,7 @@ class FourneeController extends Controller
             ], 422);
         }
 
+        app(\App\Services\ComptaService::class)->enregistrerFournee($fournee);
         BoutiqueCacheService::bump($boutiqueId, ['produits', 'dashboard']);
 
         $fournee->load([
@@ -353,7 +354,7 @@ class FourneeController extends Controller
                         'produit_id' => $ligne->produit_id,
                         'boutique_id' => $boutiqueId,
                         'user_id' => $user->id,
-                        'quantite' => (int) round($qty),
+                        'quantite' => round($qty, 3),
                         'type' => $invType,
                         'prix_achat' => (float) ($stock->prix_achat ?: 0),
                         'prix_vente' => (float) ($stock->prix_vente ?: 0),
@@ -375,6 +376,7 @@ class FourneeController extends Controller
             return response()->json(['message' => $e->getMessage()], 422);
         }
 
+        app(\App\Services\ComptaService::class)->enregistrerAnnulationFournee($fournee);
         BoutiqueCacheService::bump($boutiqueId, ['produits', 'dashboard']);
 
         $fournee->load([

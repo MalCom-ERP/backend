@@ -406,9 +406,12 @@ class VenteController extends Controller
                 $stock = Stock::where('produit_id', $detail->produit_id)
                     ->where('boutique_id', $boutique_id)
                     ->first();
-                
+
+                $facteurAnnul = max(0.001, (float) ($detail->quantite_conditionnement ?: 1));
+                $qteStockRestauree = round((float) $detail->quantite * $facteurAnnul, 3);
+
                 if ($stock) {
-                    $stock->quantite += $detail->quantite;
+                    $stock->quantite = round((float) $stock->quantite + $qteStockRestauree, 3);
                     $stock->save();
                 }
 
@@ -427,10 +430,12 @@ class VenteController extends Controller
                     'boutique_id' => $boutique_id,
                     'user_id' => $user->id,
                     'vente_id' => $vente->id,
-                    'quantite' => $detail->quantite,
+                    'quantite' => $qteStockRestauree,
                     'type' => 'ajout',
                     'prix_achat' => $prixAchatHistorique,
-                    'prix_vente' => $detail->prix_unitaire,
+                    'prix_vente' => $facteurAnnul > 0 && $facteurAnnul != 1.0
+                        ? round((float) $detail->prix_unitaire / $facteurAnnul, 2)
+                        : $detail->prix_unitaire,
                     'remise' => $lineRemise, // FIXED: Correct line reduction
                     'surplus' => $detail->surplus ?? 0,
                     'description' => 'Annulation de Vente #' . $vente->id . ' (' . ($produit ? $produit->nom : 'Produit inconnu') . ')',
@@ -1254,22 +1259,35 @@ class VenteController extends Controller
                 $stockForPricing = $stock;
                 $emplacementDepot = $stock?->emplacement;
 
+                $qteLigne = round((float) ($item['quantite'] ?? 0), 3);
+                if ($qteLigne <= 0) {
+                    throw new \Exception("Quantité invalide pour $pNom.");
+                }
+                $hasExplicitFactor = isset($item['facteur_conversion']) || isset($item['quantite_conditionnement']);
+                $facteurConversion = $hasExplicitFactor
+                    ? round((float) ($item['facteur_conversion'] ?? $item['quantite_conditionnement']), 3)
+                    : 1.0;
+                if ($facteurConversion <= 0) {
+                    $facteurConversion = 1.0;
+                }
+                $qteStockADeduire = round($qteLigne * $facteurConversion, 3);
+
                 if (!$is_proforma) {
                     if ($enlevementAutreDepot) {
                         $stockEntrepot = Stock::where('produit_id', $pId)
                             ->where('boutique_id', $entrepotEnlevementId)
                             ->first();
-                        if (!$stockEntrepot || $stockEntrepot->quantite < $item['quantite']) {
+                        if (!$stockEntrepot || ((float) $stockEntrepot->quantite + 0.0005) < $qteStockADeduire) {
                             $dispoDepot = $stockEntrepot ? $stockEntrepot->quantite : 0;
                             throw new \Exception("Stock insuffisant dans l'entrepôt sélectionné pour $pNom (disponible : $dispoDepot).");
                         }
                         $stockForPricing = $stockEntrepot ?: $stock;
                         $emplacementDepot = $stockEntrepot->emplacement;
                     } else {
-                        if (!$stock || $stock->quantite < $item['quantite']) {
+                        if (!$stock || ((float) $stock->quantite + 0.0005) < $qteStockADeduire) {
                             throw new \Exception("Stock insuffisant pour $pNom");
                         }
-                        $stock->quantite -= $item['quantite'];
+                        $stock->quantite = max(0, round((float) $stock->quantite - $qteStockADeduire, 3));
                         $stock->save();
                     }
 
@@ -1279,7 +1297,7 @@ class VenteController extends Controller
                         if (($item['sale_mode'] ?? '') === 'index' && isset($item['index_fin'])) {
                             $config['compteur_initial'] = (float) $item['index_fin'];
                         } else {
-                            $config['compteur_initial'] = round((float) ($config['compteur_initial'] ?? 0) + (float) $item['quantite'], 2);
+                            $config['compteur_initial'] = round((float) ($config['compteur_initial'] ?? 0) + $qteLigne, 2);
                         }
                         $produitModel->config = $config;
                         $produitModel->save();
@@ -1289,31 +1307,31 @@ class VenteController extends Controller
                 $detail = new DetailVente();
                 $detail->vente_id = $vente->id;
                 $detail->produit_id = $pId;
-                $detail->quantite = $item['quantite'];
+                $detail->quantite = $qteLigne;
 
                 // Custom prices, surplus and discounts
                 $basePrice = $item['prix'] ?? ($item['produits']['stock']['prix_vente'] ?? ($stockForPricing->prix_vente ?? 0));
                 $surplusUnitaire = (float)($item['surplus_unitaire'] ?? 0);
-                $surplusLine = $surplusUnitaire * $item['quantite'];
+                $surplusLine = $surplusUnitaire * $qteLigne;
 
                 $prixU = $item['prix_vendu'] ?? ($basePrice + $surplusUnitaire);
-                $remiseLine = ($item['remise_unitaire'] ?? 0) * $item['quantite'];
+                $remiseLine = ($item['remise_unitaire'] ?? 0) * $qteLigne;
                 $sumLineRemises += $remiseLine;
 
                 $detail->prix_base = $basePrice;
                 $detail->surplus_unitaire = $surplusUnitaire;
                 $detail->surplus = $surplusLine;
                 $detail->prix_unitaire = $prixU;
-                $detail->montant = $prixU * $item['quantite'];
+                $detail->montant = round($prixU * $qteLigne, 2);
                 $detail->remise = $remiseLine;
                 $detail->montant_total = $detail->montant;
                 $detail->montant_paye = $detail->montant - $remiseLine;
-                $detail->quantite_restante = $item['quantite'];
+                $detail->quantite_restante = $qteLigne;
                 $trace = $this->resolveLineTraceability($item, $produitModel, $stockForPricing, !$is_proforma);
                 $totalConsigne += $trace['montant_consigne'];
 
-                $detail->unite_vente = $item['unite_vente'] ?? ($item['produits']['unite_base'] ?? 'Unité');
-                $detail->quantite_conditionnement = max(1, (int)($item['quantite_conditionnement'] ?? ($item['produits']['quantite_conditionnement'] ?? 1)));
+                $detail->unite_vente = $item['unite_vente'] ?? ($item['produits']['unite_base'] ?? ($produitModel?->unite_base ?? 'Unité'));
+                $detail->quantite_conditionnement = $facteurConversion;
                 $detail->mode_tarif = $item['mode_tarif'] ?? 'detail';
                 $detail->numero_lot = $trace['numero_lot'];
                 $detail->date_peremption = $trace['date_peremption'];
@@ -1327,7 +1345,7 @@ class VenteController extends Controller
                 if ($genererBon) {
                     $bonDetailsData[] = [
                         'produit_id' => $pId,
-                        'quantite_commandee' => (int) $item['quantite'],
+                        'quantite_commandee' => (int) ceil($qteStockADeduire),
                         'emplacement' => $emplacementDepot,
                     ];
                 }
@@ -1338,13 +1356,13 @@ class VenteController extends Controller
                         'boutique_id' => $boutique_id,
                         'user_id' => $user->id,
                         'vente_id' => $vente->id,
-                        'quantite' => $item['quantite'],
+                        'quantite' => $qteStockADeduire,
                         'type' => 'retrait',
                         'prix_achat' => $stockForPricing ? $stockForPricing->prix_achat : 0,
-                        'prix_vente' => $prixU,
+                        'prix_vente' => $qteStockADeduire > 0 ? round($detail->montant / $qteStockADeduire, 2) : $prixU,
                         'remise' => $remiseLine,
                         'surplus' => $surplusLine,
-                        'description' => ($vente->statut == 'credit' ? "Produit " . $pNom . " vendu a credit " : "Vente du produit # " . (isset($item['produits']['reference']) ? $item['produits']['reference'] : ($item['reference'] ?? "Produit #$pId"))) . ($surplusLine > 0 ? " [Surplus: +" . number_format($surplusLine, 0, ',', ' ') . " F]" : ""),
+                        'description' => ($vente->statut == 'credit' ? "Produit " . $pNom . " vendu a credit " : "Vente du produit # " . (isset($item['produits']['reference']) ? $item['produits']['reference'] : ($item['reference'] ?? "Produit #$pId"))) . ($facteurConversion != 1.0 ? " [{$qteLigne} × {$detail->unite_vente}]" : '') . ($surplusLine > 0 ? " [Surplus: +" . number_format($surplusLine, 0, ',', ' ') . " F]" : ""),
                         'date' => $vente->date_vente
                     ]);
                 }

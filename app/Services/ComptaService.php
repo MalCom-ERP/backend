@@ -10,6 +10,7 @@ use App\Models\Vente;
 use App\Models\PaiementCredit;
 use App\Models\Expense;
 use App\Models\CommandeAchat;
+use App\Models\Fournee;
 use App\Models\PaiementFournisseur;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -1735,6 +1736,201 @@ class ComptaService
         } catch (\Exception $e) {
             Log::error("Erreur ComptaService::enregistrerPaiementFournisseur: " . $e->getMessage(), [
                 'paiement_fournisseur_id' => $paiement->id,
+            ]);
+        }
+    }
+
+    /**
+     * Enregistrer les écritures comptables SYSCOHADA d'une fournée de boulangerie ou d'une déclaration de rassis.
+     */
+    public function enregistrerFournee(Fournee $fournee): void
+    {
+        try {
+            if ($fournee->statut === 'annulee') {
+                return;
+            }
+
+            $exists = EcritureComptable::where('source_type', 'Fournee')
+                ->where('source_id', $fournee->id)
+                ->exists();
+            if ($exists) {
+                return;
+            }
+
+            $boutiqueId = (int) $fournee->boutique_id;
+            $this->ensureSyscohadaSeeded();
+            $fournee->loadMissing('lignes.produit');
+
+            $date = $fournee->date_fournee
+                ? Carbon::parse($fournee->date_fournee)->format('Y-m-d')
+                : date('Y-m-d');
+
+            if ($fournee->type_operation === 'production') {
+                $coutProduction = 0.0;
+                foreach ($fournee->lignes as $ligne) {
+                    $coutProduction += ((float) $ligne->quantite * (float) $ligne->cout_unitaire);
+                }
+                $coutProduction = round($coutProduction, 2);
+                $coutMatieres = round((float) ($fournee->cout_matieres ?? 0), 2);
+                if ($coutProduction <= 0 && $coutMatieres > 0) {
+                    $coutProduction = $coutMatieres;
+                }
+
+                if ($coutProduction > 0) {
+                    $libelleProd = "Production fournil {$fournee->reference} ({$fournee->creneau})";
+                    $this->createEcriture(
+                        $boutiqueId,
+                        'OD',
+                        $date,
+                        $libelleProd,
+                        [
+                            [
+                                'numero' => '311',
+                                'debit' => $coutProduction,
+                                'credit' => 0,
+                                'libelle' => $libelleProd,
+                            ],
+                            [
+                                'numero' => '603',
+                                'debit' => 0,
+                                'credit' => $coutProduction,
+                                'libelle' => $libelleProd,
+                            ],
+                        ],
+                        'Fournee',
+                        $fournee->id,
+                        $fournee->user_id
+                    );
+                }
+
+                if ($coutMatieres > 0) {
+                    $libelleMat = "Matières premières fournée {$fournee->reference}";
+                    $this->createEcriture(
+                        $boutiqueId,
+                        'AC',
+                        $date,
+                        $libelleMat,
+                        [
+                            [
+                                'numero' => '601',
+                                'debit' => $coutMatieres,
+                                'credit' => 0,
+                                'libelle' => $libelleMat,
+                            ],
+                            [
+                                'numero' => '571',
+                                'debit' => 0,
+                                'credit' => $coutMatieres,
+                                'libelle' => $libelleMat,
+                            ],
+                        ],
+                        'FourneeMatieres',
+                        $fournee->id,
+                        $fournee->user_id
+                    );
+                }
+            } else {
+                $montantPerte = 0.0;
+                foreach ($fournee->lignes as $ligne) {
+                    $pu = (float) $ligne->cout_unitaire > 0
+                        ? (float) $ligne->cout_unitaire
+                        : (float) $ligne->prix_vente_unitaire;
+                    $montantPerte += ((float) $ligne->quantite * $pu);
+                }
+                $montantPerte = round($montantPerte, 2);
+
+                if ($montantPerte > 0) {
+                    $libelleRassis = "Rassis / Invendus {$fournee->reference} ({$fournee->creneau})";
+                    $this->createEcriture(
+                        $boutiqueId,
+                        'OD',
+                        $date,
+                        $libelleRassis,
+                        [
+                            [
+                                'numero' => '603',
+                                'debit' => $montantPerte,
+                                'credit' => 0,
+                                'libelle' => $libelleRassis,
+                            ],
+                            [
+                                'numero' => '311',
+                                'debit' => 0,
+                                'credit' => $montantPerte,
+                                'libelle' => $libelleRassis,
+                            ],
+                        ],
+                        'Fournee',
+                        $fournee->id,
+                        $fournee->user_id
+                    );
+                }
+            }
+        } catch (\Exception $e) {
+            Log::error("Erreur ComptaService::enregistrerFournee: " . $e->getMessage(), [
+                'fournee_id' => $fournee->id,
+            ]);
+        }
+    }
+
+    /**
+     * Contre-passe automatiquement les écritures comptables lors de l'annulation d'une fournée.
+     */
+    public function enregistrerAnnulationFournee(Fournee $fournee): void
+    {
+        try {
+            $already = EcritureComptable::where('source_type', 'AnnulationFournee')
+                ->where('source_id', $fournee->id)
+                ->exists();
+            if ($already) {
+                return;
+            }
+
+            $originals = EcritureComptable::with(['lignes.compte', 'journal'])
+                ->where('boutique_id', $fournee->boutique_id)
+                ->whereIn('source_type', ['Fournee', 'FourneeMatieres'])
+                ->where('source_id', $fournee->id)
+                ->get();
+
+            if ($originals->isEmpty()) {
+                return;
+            }
+
+            $date = date('Y-m-d');
+            foreach ($originals as $orig) {
+                $lignes = [];
+                foreach ($orig->lignes as $l) {
+                    $numero = $l->compte?->numero;
+                    if (!$numero) {
+                        continue;
+                    }
+                    $lignes[] = [
+                        'numero' => $numero,
+                        'debit' => round((float) $l->credit, 2),
+                        'credit' => round((float) $l->debit, 2),
+                        'libelle' => "Extourne " . $l->libelle,
+                    ];
+                }
+
+                if (empty($lignes)) {
+                    continue;
+                }
+
+                $journalCode = $orig->journal?->code ?: 'OD';
+                $this->createEcriture(
+                    (int) $fournee->boutique_id,
+                    $journalCode,
+                    $date,
+                    "Extourne / Annulation " . $orig->libelle,
+                    $lignes,
+                    'AnnulationFournee',
+                    $fournee->id,
+                    $fournee->annulee_par ?? $fournee->user_id
+                );
+            }
+        } catch (\Exception $e) {
+            Log::error("Erreur ComptaService::enregistrerAnnulationFournee: " . $e->getMessage(), [
+                'fournee_id' => $fournee->id,
             ]);
         }
     }

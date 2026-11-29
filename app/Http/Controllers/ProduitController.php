@@ -855,10 +855,10 @@ class ProduitController extends Controller
             'seuil_gros' => 'nullable|integer|min:1',
             'unite_base' => 'nullable|string|max:40',
             'unite_conditionnement' => 'nullable|string|max:40',
-            'quantite_conditionnement' => 'nullable|integer|min:1',
+            'quantite_conditionnement' => 'nullable|numeric|gt:0',
             'prix_conditionnement' => 'nullable|numeric|min:0',
             'quantite' => 'required|numeric|min:0',
-            'seuil_alerte' => 'nullable|integer|min:0',
+            'seuil_alerte' => 'nullable|numeric|min:0',
             'emplacement' => 'nullable|string|max:120',
             'image' => 'nullable|image|mimes:jpeg,png,jpg,gif,svg,webp|max:10048',
             'reference' => 'nullable|string',
@@ -877,9 +877,12 @@ class ProduitController extends Controller
         $seuilGros = $request->filled('seuil_gros') ? (int) $request->input('seuil_gros') : null;
         $uniteBase = $request->filled('unite_base') ? trim((string) $request->input('unite_base')) : 'Unité';
         $uniteCond = $request->filled('unite_conditionnement') ? trim((string) $request->input('unite_conditionnement')) : null;
-        $qteCond = $request->filled('quantite_conditionnement') ? max(1, (int) $request->input('quantite_conditionnement')) : 1;
+        $qteCond = $request->filled('quantite_conditionnement') ? max(0.001, round((float) $request->input('quantite_conditionnement'), 3)) : 1;
         $prixCond = $request->filled('prix_conditionnement') ? (float) $request->input('prix_conditionnement') : null;
         $traceability = $this->extractTraceabilityFields($request);
+
+        $qteInitiale = round((float) $request->input('quantite', 0), 3);
+        $seuilAlerteInit = $request->filled('seuil_alerte') ? round((float) $request->input('seuil_alerte'), 3) : 5;
 
         $produit = Produit::create(array_merge([
             'nom' => $request->input('nom'),
@@ -907,7 +910,7 @@ class ProduitController extends Controller
             'produit_id' => $produitId,
             'boutique_id' => $boutique_id,
             'user_id' => $user->id,
-            'quantite' => $request->input('quantite'),
+            'quantite' => $qteInitiale,
             'type' => 'ajout',
             'prix_achat' => $request->input('prix_achat'),
             'prix_vente' => $request->input('prix_vente'),
@@ -920,8 +923,8 @@ class ProduitController extends Controller
         Stock::create([
             'produit_id' => $produitId,
             'boutique_id' => $boutique_id,
-            'quantite' => $request->input('quantite'),
-            'seuil_alerte' => $request->filled('seuil_alerte') ? (int)$request->input('seuil_alerte') : 5,
+            'quantite' => $qteInitiale,
+            'seuil_alerte' => $seuilAlerteInit,
             'emplacement' => $request->input('emplacement'),
             'numero_lot' => $traceability['numero_lot'],
             'date_peremption' => $traceability['date_peremption'],
@@ -970,10 +973,10 @@ class ProduitController extends Controller
             'seuil_gros' => 'nullable|integer|min:1',
             'unite_base' => 'nullable|string|max:40',
             'unite_conditionnement' => 'nullable|string|max:40',
-            'quantite_conditionnement' => 'nullable|integer|min:1',
+            'quantite_conditionnement' => 'nullable|numeric|gt:0',
             'prix_conditionnement' => 'nullable|numeric|min:0',
             'quantite' => 'nullable|numeric|min:0',
-            'seuil_alerte' => 'nullable|integer|min:0',
+            'seuil_alerte' => 'nullable|numeric|min:0',
             'emplacement' => 'nullable|string|max:120',
             'config' => 'nullable|string',
             // Accepter aussi camelCase au cas où
@@ -1028,7 +1031,7 @@ class ProduitController extends Controller
                 ? ($request->filled('unite_conditionnement') ? trim((string)$request->input('unite_conditionnement')) : null)
                 : $produit->unite_conditionnement,
             'quantite_conditionnement' => $request->filled('quantite_conditionnement')
-                ? max(1, (int)$request->input('quantite_conditionnement'))
+                ? max(0.001, round((float) $request->input('quantite_conditionnement'), 3))
                 : ($produit->quantite_conditionnement ?? 1),
             'prix_conditionnement' => ($canChangePrices && $request->has('prix_conditionnement'))
                 ? ($request->filled('prix_conditionnement') ? (float)$request->input('prix_conditionnement') : null)
@@ -1076,8 +1079,8 @@ class ProduitController extends Controller
                     'prix_achat' => $prix_achat ?? $stock->prix_achat,
                     'prix_demi_gros' => $canChangePrices && $request->has('prix_demi_gros') ? $data['prix_demi_gros'] : $stock->prix_demi_gros,
                     'prix_gros' => $canChangePrices && $request->has('prix_master') ? $data['prix_master'] : $stock->prix_gros,
-                    'quantite' => $quantite ?? $stock->quantite,
-                    'seuil_alerte' => $hasSeuil ? (int)$request->input('seuil_alerte') : ($stock->seuil_alerte ?? 5),
+                    'quantite' => $quantite !== null ? round((float) $quantite, 3) : $stock->quantite,
+                    'seuil_alerte' => $hasSeuil ? round((float) $request->input('seuil_alerte'), 3) : ($stock->seuil_alerte ?? 5),
                     'emplacement' => $hasEmplacement ? $request->input('emplacement') : $stock->emplacement,
                     'numero_lot' => $request->has('numero_lot') ? $traceability['numero_lot'] : $stock->numero_lot,
                     'date_peremption' => $request->has('date_peremption') ? $traceability['date_peremption'] : $stock->date_peremption,
