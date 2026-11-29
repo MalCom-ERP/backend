@@ -1,596 +1,286 @@
 <!DOCTYPE html>
-<html lang="{{ str_replace('_', '-', app()->getLocale()) }}" class="h-full bg-slate-50">
+<html lang="fr" class="h-full bg-slate-50">
 
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <link rel="icon" type="image/svg+xml" href="{{ asset('img/icone_droite.svg') }}">
     <link rel="alternate icon" href="{{ asset('favicon.ico') }}">
-    <title>MalCom - SuperAdmin PRO</title>
+    <title>@yield('title', 'Console') · MalCom SuperAdmin</title>
 
-    <!-- Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400;1,700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 
-    <!-- Tailwind CSS CDN -->
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
         tailwind.config = {
             theme: {
                 extend: {
                     fontFamily: {
-                        sans: ['"Plus Jakarta Sans"', 'ui-sans-serif', 'system-ui', '-apple-system', 'sans-serif'],
+                        sans: ['"Plus Jakarta Sans"', 'ui-sans-serif', 'system-ui', 'sans-serif'],
                         mono: ['"JetBrains Mono"', 'monospace'],
                     },
                     colors: {
                         brand: {
-                            50: '#eef2ff',
-                            100: '#e0e7ff',
-                            200: '#c7d2fe',
-                            300: '#a5b4fc',
-                            400: '#818cf8',
-                            500: '#6366f1',
-                            600: '#4f46e5',
-                            700: '#4338ca',
-                            800: '#3730a3',
-                            900: '#312e81',
-                            950: '#1e1b4b',
-                        },
-                        primary: {
-                            50: '#f5f7ff',
-                            100: '#ebf0ff',
-                            200: '#d9e1ff',
-                            300: '#b8c6ff',
-                            400: '#8ca3ff',
-                            500: '#5c7aff',
-                            600: '#4759ff',
-                            700: '#333bff',
-                            800: '#2a31d6',
-                            900: '#242aab',
-                            950: '#161975',
-                        },
-                        dark: {
-                            900: '#0f172a',
-                            950: '#0b0f19',
+                            50: '#eef2ff', 100: '#e0e7ff', 200: '#c7d2fe', 300: '#a5b4fc', 400: '#818cf8',
+                            500: '#6366f1', 600: '#4f46e5', 700: '#4338ca', 800: '#3730a3', 900: '#312e81'
                         }
-                    },
-                    boxShadow: {
-                        'glow-primary': '0 0 25px -5px rgba(79, 70, 229, 0.4)',
-                        'glow-emerald': '0 0 25px -5px rgba(16, 185, 129, 0.4)',
-                        'glow-amber': '0 0 25px -5px rgba(245, 158, 11, 0.4)',
-                        'card-soft': '0 10px 30px -5px rgba(15, 23, 42, 0.05)',
-                        'card-hover': '0 20px 40px -10px rgba(15, 23, 42, 0.12)',
-                    },
-                    borderRadius: {
-                        '4xl': '2rem',
                     }
                 }
             }
         }
     </script>
-
-    <!-- Bootstrap Icons -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
 
-    <!-- Custom Master Admin Styles -->
     <style>
-        /* Base typography & smoothing */
-        body {
-            font-family: 'Plus Jakarta Sans', sans-serif;
-            -webkit-font-smoothing: antialiased;
-            -moz-osx-font-smoothing: grayscale;
+        body { font-family: 'Plus Jakarta Sans', sans-serif; -webkit-font-smoothing: antialiased; }
+        .app-shell { height: 100vh; height: 100dvh; }
+
+        /* ---------- Composants communs ---------- */
+        .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 1rem; box-shadow: 0 1px 2px rgba(15,23,42,.04); }
+        .card-pad { padding: 1rem; }
+        @media (min-width: 640px) { .card-pad { padding: 1.25rem; } }
+
+        .btn { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.5rem;
+               padding: .5rem 1rem; border-radius: .75rem; font-weight: 700; font-size: .8125rem; line-height: 1;
+               cursor: pointer; transition: background-color .15s, transform .05s; border: 1px solid transparent; white-space: nowrap; }
+        .btn:active { transform: scale(.98); }
+        .btn-primary { background: #4f46e5; color: #fff; } .btn-primary:hover { background: #4338ca; }
+        .btn-success { background: #059669; color: #fff; } .btn-success:hover { background: #047857; }
+        .btn-ghost { background: #fff; color: #334155; border-color: #cbd5e1; } .btn-ghost:hover { background: #f1f5f9; }
+        .btn-danger { background: #e11d48; color: #fff; } .btn-danger:hover { background: #be123c; }
+        .btn-soft-danger { background: #fff1f2; color: #be123c; } .btn-soft-danger:hover { background: #ffe4e6; }
+        .btn-sm { min-height: 2.25rem; padding: .375rem .75rem; font-size: .75rem; }
+
+        .field { display: block; width: 100%; min-height: 2.75rem; padding: .5rem .875rem; border: 1px solid #cbd5e1;
+                 border-radius: .75rem; background: #fff; font-size: .875rem; font-weight: 600; color: #0f172a; }
+        .field:focus { outline: 2px solid #6366f1; outline-offset: 0; border-color: #6366f1; }
+        .label { display: block; margin-bottom: .375rem; font-size: .6875rem; font-weight: 800; letter-spacing: .08em;
+                 text-transform: uppercase; color: #64748b; }
+
+        .badge { display: inline-flex; align-items: center; gap: .3rem; padding: .2rem .625rem; border-radius: 999px;
+                 font-size: .6875rem; font-weight: 800; white-space: nowrap; }
+        .tone-emerald { background: #d1fae5; color: #047857; } .tone-amber { background: #fef3c7; color: #b45309; }
+        .tone-rose { background: #ffe4e6; color: #be123c; } .tone-slate { background: #e2e8f0; color: #475569; }
+        .tone-violet { background: #ede9fe; color: #6d28d9; } .tone-indigo { background: #e0e7ff; color: #4338ca; }
+
+        .nav-link { display: flex; align-items: center; gap: .75rem; padding: .75rem 1rem; border-radius: .75rem;
+                    font-weight: 700; font-size: .875rem; color: #94a3b8; min-height: 2.75rem; }
+        .nav-link:hover { background: rgba(255,255,255,.07); color: #fff; }
+        .nav-link.active { background: #4f46e5; color: #fff; }
+
+        /* ---------- Tableau responsive (carte empilée sur petit conteneur) ---------- */
+        .table-wrapper { container-type: inline-size; overflow-x: auto; max-inline-size: 100%; }
+        .rtable { width: 100%; border-collapse: collapse; text-align: left; }
+        .rtable thead th { padding: .75rem 1rem; font-size: .6875rem; font-weight: 800; text-transform: uppercase;
+                           letter-spacing: .08em; color: #64748b; background: #f8fafc; border-bottom: 1px solid #e2e8f0; white-space: nowrap; }
+        .rtable tbody td, .rtable tbody th { padding: .875rem 1rem; border-bottom: 1px solid #f1f5f9; font-size: .875rem; vertical-align: middle; }
+        .rtable tbody th { font-weight: 700; text-align: left; color: #0f172a; }
+        .rtable tbody tr:last-child > * { border-bottom: 0; }
+        @container (width < 680px) {
+            .rtable, .rtable thead, .rtable tbody, .rtable tr, .rtable th, .rtable td { display: block; }
+            .rtable thead { display: none; }
+            .rtable tbody tr { margin: .75rem; border: 1px solid #e2e8f0; border-radius: .875rem; overflow: hidden; background: #fff; }
+            .rtable tbody th { background: #f8fafc; border-bottom: 1px solid #e2e8f0; }
+            .rtable tbody td { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .625rem 1rem; }
+            .rtable tbody td[data-label]::before { content: attr(data-label); font-size: .6875rem; font-weight: 800;
+                text-transform: uppercase; letter-spacing: .06em; color: #94a3b8; flex-shrink: 0; }
+            .rtable tbody td.cell-actions { justify-content: flex-end; flex-wrap: wrap; }
         }
 
-        /* Glassmorphism card tokens */
-        .glass-card {
-            background: rgba(255, 255, 255, 0.94);
-            backdrop-filter: blur(16px);
-            -webkit-backdrop-filter: blur(16px);
-            border: 1px solid rgba(226, 232, 240, 0.8);
-            box-shadow: 0 10px 30px -5px rgba(15, 23, 42, 0.04);
-            transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-        }
+        /* ---------- Dialogues natifs ---------- */
+        dialog.modal { border: 0; border-radius: 1.25rem; padding: 0; width: min(32rem, calc(100vw - 1.5rem));
+                       max-height: calc(100dvh - 1.5rem); box-shadow: 0 25px 60px -12px rgba(15,23,42,.45); color: #0f172a; }
+        dialog.modal::backdrop { background: rgba(15,23,42,.6); backdrop-filter: blur(4px); overflow: hidden; overscroll-behavior: contain; }
+        dialog.modal:modal { overscroll-behavior: contain; }
+        dialog.modal[open] { display: flex; flex-direction: column; }
+        .modal-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem 1.25rem; border-bottom: 1px solid #e2e8f0; }
+        .modal-body { padding: 1.25rem; overflow-y: auto; }
+        .modal-foot { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; padding: 1rem 1.25rem; border-top: 1px solid #e2e8f0; background: #f8fafc; }
 
-        .glass-card-dark {
-            background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 50%, #0b0f19 100%);
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            box-shadow: 0 20px 50px -15px rgba(15, 23, 42, 0.4);
-        }
-
-        /* Stats Grid System */
-        .stats-grid {
-            display: grid;
-            grid-template-columns: repeat(1, minmax(0, 1fr));
-            gap: 1.5rem;
-        }
-
-        @media (min-width: 768px) {
-            .stats-grid {
-                grid-template-columns: repeat(2, minmax(0, 1fr));
-            }
-        }
-
-        @media (min-width: 1024px) {
-            .stats-grid {
-                grid-template-columns: repeat(3, minmax(0, 1fr));
-            }
-        }
-
-        /* Stat Card */
-        .stat-card {
-            position: relative;
-            background: #ffffff;
-            border-radius: 1.75rem;
-            padding: 1.75rem;
-            border: 1px solid rgba(226, 232, 240, 0.85);
-            box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.04);
-            display: flex;
-            flex-direction: column;
-            justify-content: space-between;
-            overflow: hidden;
-            transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-        }
-
-        .stat-card:hover {
-            transform: translateY(-4px);
-            box-shadow: 0 20px 35px -10px rgba(15, 23, 42, 0.08);
-        }
-
-        .stat-card-indigo {
-            background: linear-gradient(135deg, #4f46e5 0%, #3730a3 100%);
-            border: 1px solid rgba(255, 255, 255, 0.15);
-            color: #ffffff;
-        }
-
-        .stat-card-emerald {
-            background: linear-gradient(135deg, #059669 0%, #047857 100%);
-            border: 1px solid rgba(255, 255, 255, 0.15);
-            color: #ffffff;
-        }
-
-        .stat-icon {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            width: 3.25rem;
-            height: 3.25rem;
-            border-radius: 1.25rem;
-            font-size: 1.5rem;
-            margin-bottom: 1rem;
-        }
-
-        .stat-label {
-            font-size: 0.6875rem;
-            font-weight: 800;
-            text-transform: uppercase;
-            letter-spacing: 0.12em;
-            color: #64748b;
-            display: block;
-            margin-bottom: 0.5rem;
-        }
-
-        .stat-card-indigo .stat-label {
-            color: rgba(255, 255, 255, 0.75);
-        }
-
-        .stat-value {
-            display: flex;
-            align-items: baseline;
-            gap: 0.5rem;
-            flex-wrap: wrap;
-        }
-
-        .stat-value h2 {
-            font-size: 2.25rem;
-            font-weight: 900;
-            line-height: 1.1;
-            letter-spacing: -0.03em;
-            color: #0f172a;
-        }
-
-        .stat-card-indigo .stat-value h2 {
-            color: #ffffff;
-        }
-
-        .currency {
-            font-size: 0.75rem;
-            font-weight: 800;
-            text-transform: uppercase;
-            letter-spacing: 0.08em;
-            color: #6366f1;
-        }
-
-        .stat-card-indigo .currency {
-            color: rgba(255, 255, 255, 0.85);
-        }
-
-        /* Generic Table Wrapper */
-        .card {
-            background: #ffffff;
-            border-radius: 1.75rem;
-            border: 1px solid rgba(226, 232, 240, 0.85);
-            box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.03);
-            overflow: hidden;
-        }
-
-        .table-wrapper {
-            width: 100%;
-            overflow-x: auto;
-        }
-
-        .table-wrapper table {
-            width: 100%;
-            text-align: left;
-            border-collapse: collapse;
-        }
-
-        .table-wrapper thead th {
-            padding: 1rem 1.5rem;
-            font-size: 0.6875rem;
-            font-weight: 800;
-            text-transform: uppercase;
-            letter-spacing: 0.12em;
-            color: #64748b;
-            background: #f8fafc;
-            border-bottom: 1px solid #edf2f7;
-        }
-
-        .table-wrapper tbody td {
-            padding: 1.125rem 1.5rem;
-            font-size: 0.875rem;
-            border-bottom: 1px solid #f1f5f9;
-            vertical-align: middle;
-        }
-
-        .table-wrapper tbody tr:last-child td {
-            border-bottom: none;
-        }
-
-        /* Navigation Links */
-        .nav-link {
-            display: flex;
-            align-items: center;
-            gap: 0.875rem;
-            padding: 0.875rem 1.125rem;
-            border-radius: 1.25rem;
-            font-weight: 700;
-            font-size: 0.875rem;
-            color: #94a3b8;
-            transition: all 0.25s ease;
-            position: relative;
-        }
-
-        .nav-link:hover {
-            background: rgba(255, 255, 255, 0.06);
-            color: #ffffff;
-        }
-
-        .nav-link.active {
-            background: linear-gradient(135deg, #4f46e5 0%, #4338ca 100%);
-            color: #ffffff;
-            box-shadow: 0 8px 20px -4px rgba(79, 70, 229, 0.45);
-        }
-
-        .nav-link.active::before {
-            content: '';
-            position: absolute;
-            left: -1rem;
-            top: 50%;
-            transform: translateY(-50%);
-            width: 4px;
-            height: 1.5rem;
-            border-radius: 0 4px 4px 0;
-            background: #818cf8;
-        }
-
-        /* Buttons */
-        .btn-action {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            gap: 0.625rem;
-            padding: 0.75rem 1.5rem;
-            border-radius: 1.125rem;
-            font-weight: 800;
-            font-size: 0.8125rem;
-            letter-spacing: 0.02em;
-            transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-            cursor: pointer;
-        }
-
-        .btn-action:active {
-            transform: scale(0.97);
-        }
-
-        /* Custom Scrollbar */
-        ::-webkit-scrollbar {
-            width: 6px;
-            height: 6px;
-        }
-
-        ::-webkit-scrollbar-track {
-            background: transparent;
-        }
-
-        ::-webkit-scrollbar-thumb {
-            background: #cbd5e1;
-            border-radius: 10px;
-        }
-
-        ::-webkit-scrollbar-thumb:hover {
-            background: #94a3b8;
-        }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
     </style>
 </head>
 
-<body class="h-full flex overflow-hidden bg-slate-50 text-slate-900 selection:bg-brand-100 selection:text-brand-800">
-    <!-- Mobile sidebar backdrop -->
-    <div id="sidebar-backdrop"
-        class="fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-md hidden lg:hidden transition-opacity"
-        onclick="toggleSidebar()"></div>
+<body class="h-full bg-slate-50 text-slate-900">
+    <div class="app-shell flex overflow-hidden">
+        <!-- Fond du menu mobile -->
+        <div id="sidebar-backdrop" class="fixed inset-0 z-40 hidden bg-slate-950/60 lg:hidden" onclick="toggleSidebar(false)"></div>
 
-    <!-- Sidebar SuperAdmin -->
-    <aside id="sidebar"
-        class="fixed inset-y-0 left-0 z-50 w-80 bg-slate-950 border-r border-white/5 flex flex-col transition-transform duration-300 transform -translate-x-full lg:relative lg:translate-x-0 shadow-2xl">
-        <!-- Close button mobile -->
-        <button onclick="toggleSidebar()" class="lg:hidden absolute top-6 right-6 w-9 h-9 rounded-xl bg-white/10 text-slate-300 hover:text-white flex items-center justify-center">
-            <i class="bi bi-x-lg text-lg"></i>
-        </button>
-
-        <!-- Brand Identity -->
-        <div class="px-8 pt-8 pb-6 flex items-center gap-4 border-b border-white/5">
-            <div class="relative group">
-                <div class="w-12 h-12 rounded-2xl bg-white p-2.5 flex items-center justify-center shadow-lg shadow-brand-500/20 group-hover:scale-105 transition-transform duration-300">
-                    <img src="{{ asset('img/icone_droite.svg') }}" alt="MalCom" class="w-full h-full object-contain">
+        <!-- Menu latéral -->
+        <aside id="sidebar" aria-label="Navigation principale"
+            class="fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] -translate-x-full flex-col bg-slate-950 transition-transform duration-200 lg:static lg:translate-x-0">
+            <div class="flex items-center gap-3 border-b border-white/10 px-5 py-5">
+                <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-white p-2">
+                    <img src="{{ asset('img/icone_droite.svg') }}" alt="" class="h-full w-full object-contain">
                 </div>
-                <div class="absolute -bottom-1 -right-1 w-3.5 h-3.5 bg-emerald-500 rounded-full border-2 border-slate-950"></div>
-            </div>
-            <div>
-                <div class="flex items-center gap-2">
-                    <span class="text-xl font-black text-white tracking-tight">MalCom</span>
-                    <span class="px-2 py-0.5 rounded-full bg-brand-500/20 border border-brand-400/30 text-brand-300 text-[9px] font-black uppercase tracking-wider">PRO</span>
+                <div class="min-w-0">
+                    <div class="text-lg font-extrabold leading-none text-white">MalCom</div>
+                    <div class="mt-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">SuperAdmin</div>
                 </div>
-                <p class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-0.5">SuperAdmin Central</p>
-            </div>
-        </div>
-
-        <!-- Navigation Links -->
-        <nav class="flex-1 px-4 py-6 space-y-1.5 overflow-y-auto">
-            <div class="px-4 mb-3 text-[10px] font-black text-slate-500 uppercase tracking-[0.2em] flex items-center justify-between">
-                <span>Navigation Principale</span>
-                <span class="w-1.5 h-1.5 rounded-full bg-slate-600"></span>
-            </div>
-
-            <a href="{{ route('admin.dashboard') }}"
-                class="nav-link {{ request()->routeIs('admin.dashboard') ? 'active' : '' }}">
-                <i class="bi bi-grid-1x2-fill text-lg"></i>
-                <span>Vue d'ensemble</span>
-            </a>
-
-            <a href="{{ route('admin.boutiques.index') }}"
-                class="nav-link {{ request()->routeIs('admin.boutiques.*') ? 'active' : '' }}">
-                <i class="bi bi-shop-window text-lg"></i>
-                <span>Réseau Boutiques</span>
-                @php $activeCount = \App\Models\Boutique::where('is_active', 1)->count(); @endphp
-                <span class="ml-auto text-[10px] font-black px-2 py-0.5 rounded-full {{ request()->routeIs('admin.boutiques.*') ? 'bg-white/20 text-white' : 'bg-white/5 text-slate-400' }}">
-                    {{ $activeCount }}
-                </span>
-            </a>
-
-            <a href="{{ route('admin.admins.index') }}"
-                class="nav-link {{ request()->routeIs('admin.admins.*') ? 'active' : '' }}">
-                <i class="bi bi-shield-lock-fill text-lg"></i>
-                <span>Contrôle Accès</span>
-            </a>
-
-            <a href="{{ route('admin.licences.index') }}"
-                class="nav-link {{ request()->routeIs('admin.licences.*') ? 'active' : '' }}">
-                <i class="bi bi-key-fill text-lg"></i>
-                <span>Licences & Abonnements</span>
-            </a>
-
-            <a href="{{ route('admin.backups.index') }}"
-                class="nav-link {{ request()->routeIs('admin.backups.*') ? 'active' : '' }}">
-                <i class="bi bi-database-fill-down text-lg"></i>
-                <span>Sauvegardes & Dumps</span>
-            </a>
-
-            <div class="pt-6 px-4 mb-2 text-[10px] font-black text-slate-500 uppercase tracking-[0.2em]">
-                <span>Environnement</span>
-            </div>
-
-            <div class="px-4 py-3 rounded-2xl bg-white/[0.03] border border-white/5 space-y-1">
-                <div class="flex items-center justify-between text-xs font-bold text-slate-300">
-                    <span>Devise Système</span>
-                    <span class="px-2 py-0.5 bg-brand-500/20 text-brand-300 rounded text-[10px] font-black">FCFA (UEMOA)</span>
-                </div>
-                <div class="flex items-center justify-between text-xs font-bold text-slate-300">
-                    <span>Plan Comptable</span>
-                    <span class="text-[10px] text-slate-400 font-semibold">SYSCOHADA</span>
-                </div>
-            </div>
-        </nav>
-
-        <!-- Current Admin Footer -->
-        <div class="p-4 border-t border-white/5 mt-auto">
-            <div class="bg-gradient-to-b from-white/[0.06] to-white/[0.02] rounded-3xl p-4 border border-white/10 shadow-inner">
-                <div class="flex items-center gap-3 mb-4">
-                    <div class="w-10 h-10 rounded-2xl bg-gradient-to-tr from-indigo-600 to-brand-500 flex items-center justify-center text-white font-black text-sm shadow-md">
-                        {{ substr(auth()->user()->name ?? 'A', 0, 1) }}
-                    </div>
-                    <div class="min-w-0 flex-1">
-                        <div class="flex items-center gap-1.5">
-                            <div class="text-sm font-black text-white truncate">{{ auth()->user()->name ?? 'Administrateur' }}</div>
-                        </div>
-                        <div class="flex items-center gap-1.5 text-[10px] text-brand-300 font-bold uppercase tracking-wider">
-                            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-                            {{ auth()->user()->role ?? 'Super Admin' }}
-                        </div>
-                    </div>
-                </div>
-
-                <form method="POST" action="{{ route('logout') }}" id="logout-form" class="hidden">@csrf</form>
-                <button onclick="event.preventDefault(); document.getElementById('logout-form').submit();"
-                    class="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-rose-500/10 hover:bg-rose-500 text-rose-400 hover:text-white text-xs font-black transition-all duration-200 cursor-pointer group">
-                    <i class="bi bi-box-arrow-right group-hover:translate-x-0.5 transition-transform"></i>
-                    <span>Déconnexion Session</span>
+                <button type="button" onclick="toggleSidebar(false)" aria-label="Fermer le menu"
+                    class="ml-auto flex h-9 w-9 items-center justify-center rounded-lg bg-white/10 text-slate-300 lg:hidden">
+                    <i class="bi bi-x-lg"></i>
                 </button>
             </div>
-        </div>
-    </aside>
 
-    <!-- Main Workspace Area -->
-    <main class="flex-1 flex flex-col min-w-0 overflow-hidden relative">
-        <!-- Modern Frosted Topbar -->
-        <header class="h-20 flex-shrink-0 flex items-center justify-between px-6 lg:px-10 bg-white/80 backdrop-blur-xl border-b border-slate-200/80 sticky top-0 z-30 shadow-sm">
-            <div class="flex items-center gap-4">
-                <!-- Mobile toggle button -->
-                <button onclick="toggleSidebar()"
-                    class="lg:hidden w-11 h-11 rounded-2xl bg-white border border-slate-200 text-slate-600 hover:text-brand-600 hover:border-brand-200 flex items-center justify-center shadow-sm transition-colors">
+            <nav class="flex-1 space-y-1 overflow-y-auto px-3 py-4">
+                <a href="{{ route('admin.dashboard') }}" class="nav-link {{ request()->routeIs('admin.dashboard') ? 'active' : '' }}">
+                    <i class="bi bi-grid-1x2-fill text-lg"></i><span>Vue d'ensemble</span>
+                </a>
+                <a href="{{ route('admin.boutiques.index') }}" class="nav-link {{ request()->routeIs('admin.boutiques.*') ? 'active' : '' }}">
+                    <i class="bi bi-diagram-3-fill text-lg"></i><span>Réseau de boutiques</span>
+                </a>
+                <a href="{{ route('admin.licences.index') }}" class="nav-link {{ request()->routeIs('admin.licences.*') ? 'active' : '' }}">
+                    <i class="bi bi-key-fill text-lg"></i><span>Licences</span>
+                </a>
+                <a href="{{ route('admin.admins.index') }}" class="nav-link {{ request()->routeIs('admin.admins.*') ? 'active' : '' }}">
+                    <i class="bi bi-people-fill text-lg"></i><span>Comptes &amp; quotas</span>
+                </a>
+                <a href="{{ route('admin.backups.index') }}" class="nav-link {{ request()->routeIs('admin.backups.*') ? 'active' : '' }}">
+                    <i class="bi bi-database-fill-down text-lg"></i><span>Sauvegardes</span>
+                </a>
+            </nav>
+
+            <div class="border-t border-white/10 p-3">
+                <div class="mb-3 flex items-center gap-3 px-2">
+                    <div class="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-600 text-sm font-extrabold text-white">
+                        {{ strtoupper(substr(auth()->user()->name ?? 'A', 0, 1)) }}
+                    </div>
+                    <div class="min-w-0">
+                        <div class="truncate text-sm font-bold text-white">{{ auth()->user()->name }}</div>
+                        <div class="truncate text-[11px] text-slate-400">{{ auth()->user()->email }}</div>
+                    </div>
+                </div>
+                <form method="POST" action="{{ route('logout') }}">
+                    @csrf
+                    <button type="submit" class="btn w-full bg-rose-500/10 text-rose-300 hover:bg-rose-500 hover:text-white">
+                        <i class="bi bi-box-arrow-right"></i> Déconnexion
+                    </button>
+                </form>
+            </div>
+        </aside>
+
+        <!-- Zone principale -->
+        <div class="flex min-w-0 flex-1 flex-col">
+            <header class="flex h-14 flex-shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-4 lg:hidden">
+                <button type="button" id="sidebar-open" onclick="toggleSidebar(true)" aria-label="Ouvrir le menu" aria-expanded="false" aria-controls="sidebar"
+                    class="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-700">
                     <i class="bi bi-list text-2xl"></i>
                 </button>
+                <span class="truncate text-sm font-extrabold">@yield('title', 'Console')</span>
+            </header>
 
-                <!-- Breadcrumbs -->
-                <div class="hidden sm:flex items-center gap-2.5 text-xs font-bold text-slate-400">
-                    <a href="{{ route('admin.dashboard') }}" class="flex items-center gap-1.5 hover:text-brand-600 transition-colors">
-                        <i class="bi bi-house-door-fill text-slate-400"></i>
-                        <span>MalCom</span>
-                    </a>
-                    <i class="bi bi-chevron-right text-[10px] opacity-40"></i>
-                    <span class="text-slate-900 font-extrabold uppercase tracking-wider text-[11px] bg-slate-100 px-3 py-1 rounded-xl">
-                        {{ str_replace('admin.', '', request()->route()?->getName() ?? 'Dashboard') }}
-                    </span>
-                </div>
-            </div>
-
-            <!-- Topbar Right Quick Controls -->
-            <div class="flex items-center gap-3 lg:gap-4">
-                <!-- Operational Badge -->
-                <div class="hidden md:flex items-center gap-2 px-3.5 py-1.5 bg-emerald-50 border border-emerald-200/60 rounded-full text-emerald-700 text-xs font-bold shadow-sm">
-                    <span class="relative flex h-2 w-2">
-                        <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                        <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                    </span>
-                    <span>Système Central Actif</span>
-                </div>
-
-                <!-- Fast Shop Selector / Link -->
-                <a href="{{ route('admin.boutiques.index') }}"
-                    class="hidden sm:flex items-center gap-2 px-4 py-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-all">
-                    <i class="bi bi-shop text-brand-600"></i>
-                    <span>Réseau</span>
-                </a>
-
-                <!-- Notification Bell -->
-                <div class="relative">
-                    <button class="w-11 h-11 rounded-2xl bg-white border border-slate-200 hover:border-brand-300 hover:bg-brand-50 flex items-center justify-center text-slate-600 hover:text-brand-600 transition-colors shadow-sm">
-                        <i class="bi bi-bell-fill text-base"></i>
-                        <span class="absolute top-2.5 right-2.5 w-2.5 h-2.5 bg-brand-600 border-2 border-white rounded-full"></span>
-                    </button>
-                </div>
-            </div>
-        </header>
-
-        <!-- Viewport Scrollable Area -->
-        <section class="flex-1 overflow-y-auto p-6 lg:p-10 scroll-smooth">
-            <!-- Flash Session Alerts -->
-            @if (session('success'))
-                <div class="mb-8 flex items-center gap-4 p-5 bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-200/80 text-emerald-800 rounded-3xl shadow-sm animate-in fade-in slide-in-from-top-3 duration-300">
-                    <div class="w-11 h-11 bg-emerald-500 text-white rounded-2xl flex items-center justify-center shadow-md shadow-emerald-500/20 flex-shrink-0">
-                        <i class="bi bi-check2-circle text-2xl"></i>
-                    </div>
-                    <div>
-                        <h4 class="font-extrabold text-sm uppercase tracking-wide text-emerald-900">Opération Réussie</h4>
-                        <p class="font-semibold text-sm text-emerald-700 mt-0.5">{{ session('success') }}</p>
-                    </div>
-                </div>
-            @endif
-
-            @if (isset($errors) && $errors->any())
-                <div class="mb-8 p-6 bg-gradient-to-r from-rose-50 to-red-50 border border-rose-200/80 text-rose-800 rounded-3xl shadow-sm animate-in fade-in slide-in-from-top-3 duration-300">
-                    <div class="flex items-center gap-3 mb-3">
-                        <div class="w-9 h-9 bg-rose-500 text-white rounded-xl flex items-center justify-center shadow-md shadow-rose-500/20">
-                            <i class="bi bi-exclamation-triangle-fill text-lg"></i>
+            <main class="flex-1 overflow-y-auto px-4 py-5 sm:px-6 lg:px-8 lg:py-8">
+                <div class="mx-auto w-full max-w-6xl">
+                    @if (session('success'))
+                        <div role="status" class="mb-5 flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-semibold text-emerald-800">
+                            <i class="bi bi-check-circle-fill mt-0.5 text-emerald-600"></i><span>{{ session('success') }}</span>
                         </div>
-                        <h4 class="font-black uppercase tracking-wider text-xs text-rose-900">Attention : Erreurs détectées</h4>
-                    </div>
-                    <ul class="space-y-1.5 list-disc list-inside font-semibold text-xs text-rose-700 pl-2">
-                        @foreach ($errors->all() as $error)
-                            <li>{{ $error }}</li>
-                        @endforeach
-                    </ul>
+                    @endif
+
+                    @if (isset($errors) && $errors->any())
+                        <div role="alert" class="mb-5 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm font-semibold text-rose-800">
+                            <div class="mb-1 flex items-center gap-2"><i class="bi bi-exclamation-triangle-fill text-rose-600"></i> Action impossible</div>
+                            <ul class="list-inside list-disc space-y-0.5 text-xs">
+                                @foreach ($errors->all() as $error)
+                                    <li>{{ $error }}</li>
+                                @endforeach
+                            </ul>
+                        </div>
+                    @endif
+
+                    @yield('content')
                 </div>
-            @endif
-
-            <!-- Content Injected from Views -->
-            @yield('content')
-        </section>
-    </main>
-
-    <!-- Global Deletion Confirmation Modal -->
-    <div id="global-delete-modal" class="fixed inset-0 z-[99999] hidden items-center justify-center p-4 bg-slate-950/75 backdrop-blur-md transition-all duration-200">
-        <div class="relative w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-slate-200 text-center space-y-4 animate-in fade-in zoom-in duration-150">
-            <div class="w-14 h-14 bg-rose-50 text-rose-600 rounded-2xl flex items-center justify-center mx-auto text-2xl border border-rose-100">
-                <i class="bi bi-exclamation-triangle-fill"></i>
-            </div>
-            <div>
-                <h3 id="global-delete-title" class="text-base font-extrabold text-slate-900">Confirmer la suppression</h3>
-                <p id="global-delete-message" class="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                    Cette action est irréversible. Voulez-vous vraiment continuer ?
-                </p>
-            </div>
-            <div class="flex items-center gap-3 pt-2">
-                <button type="button" onclick="closeGlobalDeleteModal()" class="flex-1 py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition-colors">
-                    Annuler
-                </button>
-                <button type="button" id="global-delete-confirm-btn" class="flex-1 py-2.5 px-4 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-lg shadow-rose-600/30 transition-all flex items-center justify-center gap-2">
-                    <i class="bi bi-trash3-fill"></i>
-                    <span>Supprimer Définitivement</span>
-                </button>
-            </div>
+            </main>
         </div>
     </div>
 
-    <!-- Global Scripts -->
+    <!-- Confirmation générique (dialog natif) -->
+    <dialog id="confirm-dialog" class="modal" aria-labelledby="confirm-title" closedby="any">
+        <div class="modal-head">
+            <h1 id="confirm-title" class="text-base font-extrabold">Confirmer</h1>
+            <form method="dialog"><button class="btn btn-ghost btn-sm" value="cancel" aria-label="Fermer"><i class="bi bi-x-lg"></i></button></form>
+        </div>
+        <div class="modal-body"><p id="confirm-message" class="text-sm text-slate-600">Voulez-vous continuer ?</p></div>
+        <form method="dialog" class="modal-foot">
+            <button class="btn btn-ghost" value="cancel" autofocus>Annuler</button>
+            <button class="btn btn-danger" value="confirm" id="confirm-ok">Confirmer</button>
+        </form>
+    </dialog>
+
     <script>
-        function toggleSidebar() {
+        /* Menu mobile */
+        function toggleSidebar(open) {
             const sidebar = document.getElementById('sidebar');
             const backdrop = document.getElementById('sidebar-backdrop');
-            sidebar.classList.toggle('-translate-x-full');
-            backdrop.classList.toggle('hidden');
+            const btn = document.getElementById('sidebar-open');
+            sidebar.classList.toggle('-translate-x-full', !open);
+            backdrop.classList.toggle('hidden', !open);
+            if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        }
+        document.addEventListener('keydown', e => { if (e.key === 'Escape') toggleSidebar(false); });
+
+        /* Dialogues natifs : ouverture via data-open="id" */
+        document.addEventListener('click', e => {
+            const opener = e.target.closest('[data-open]');
+            if (opener) {
+                const dlg = document.getElementById(opener.dataset.open);
+                if (dlg) {
+                    // Pré-remplissage éventuel : data-fill-xxx -> input[name=xxx] / [data-fill=xxx]
+                    for (const [k, v] of Object.entries(opener.dataset)) {
+                        if (k.startsWith('fill')) {
+                            const key = k.slice(4).replace(/^./, c => c.toLowerCase());
+                            dlg.querySelectorAll(`[data-fill="${key}"]`).forEach(n => {
+                                if ('value' in n && n.tagName !== 'SPAN') n.value = v; else n.textContent = v;
+                            });
+                        }
+                    }
+                    if (opener.dataset.action) { const f = dlg.querySelector('form[data-dynamic-action]'); if (f) f.action = opener.dataset.action; }
+                    dlg.showModal();
+                }
+            }
+        });
+
+        /* Repli clic extérieur si closedby n'est pas supporté (Safari) */
+        if (!('closedBy' in HTMLDialogElement.prototype)) {
+            document.querySelectorAll('dialog[closedby="any"], dialog.modal').forEach(dialog => {
+                const outside = (e) => { const r = dialog.getBoundingClientRect();
+                    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom; };
+                let pressedOutside = false;
+                dialog.addEventListener('pointerdown', e => { pressedOutside = outside(e); });
+                dialog.addEventListener('pointerup', e => { if (pressedOutside && outside(e)) dialog.close(); });
+            });
         }
 
-        let formPendingSubmission = null;
-
-        function triggerDeleteConfirm(event, title, message) {
-            if (event) event.preventDefault();
+        /* Confirmation avant soumission : onsubmit="return confirmSubmit(event, 'Titre', 'Message')" */
+        function confirmSubmit(event, title, message, okLabel) {
+            event.preventDefault();
             const form = event.target.closest('form');
-            if (!form) return false;
-            
-            formPendingSubmission = form;
-            document.getElementById('global-delete-title').textContent = title || 'Confirmer la suppression';
-            document.getElementById('global-delete-message').textContent = message || 'Cette action est irréversible. Voulez-vous vraiment continuer ?';
-            
-            const modal = document.getElementById('global-delete-modal');
-            modal.classList.remove('hidden');
-            modal.classList.add('flex');
+            const dlg = document.getElementById('confirm-dialog');
+            document.getElementById('confirm-title').textContent = title || 'Confirmer';
+            document.getElementById('confirm-message').textContent = message || 'Voulez-vous continuer ?';
+            document.getElementById('confirm-ok').textContent = okLabel || 'Confirmer';
+            dlg.returnValue = '';
+            dlg.addEventListener('close', function handler() {
+                dlg.removeEventListener('close', handler);
+                if (dlg.returnValue === 'confirm') form.submit();
+                dlg.returnValue = '';
+            });
+            dlg.showModal();
             return false;
         }
+        window.triggerDeleteConfirm = (e, t, m) => confirmSubmit(e, t, m, 'Supprimer');
 
-        function closeGlobalDeleteModal() {
-            const modal = document.getElementById('global-delete-modal');
-            modal.classList.add('hidden');
-            modal.classList.remove('flex');
-            formPendingSubmission = null;
+        /* Copier dans le presse-papiers */
+        function copyText(text, btn) {
+            navigator.clipboard?.writeText(text).then(() => {
+                if (!btn) return; const old = btn.innerHTML; btn.innerHTML = '<i class="bi bi-check2"></i> Copié';
+                setTimeout(() => btn.innerHTML = old, 1800);
+            });
         }
-
-        document.getElementById('global-delete-confirm-btn')?.addEventListener('click', function() {
-            if (formPendingSubmission) {
-                formPendingSubmission.submit();
-            }
-            closeGlobalDeleteModal();
-        });
     </script>
 </body>
 

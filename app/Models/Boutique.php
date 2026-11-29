@@ -325,6 +325,35 @@ class Boutique extends Model
         ]);
     }
 
+    /**
+     * État de licence du réseau (calculé sur la boutique principale) — utilisé par la console SuperAdmin.
+     *
+     * @return array{key:string,label:string,tone:string,days:?int}
+     */
+    public function licenceState(): array
+    {
+        $root = $this->getRootBoutique();
+
+        if (!$root->is_active) {
+            return ['key' => 'suspendue', 'label' => 'Suspendue', 'tone' => 'slate', 'days' => null];
+        }
+
+        if ($root->hasUnlimitedLicence()) {
+            return ['key' => 'illimitee', 'label' => 'À vie', 'tone' => 'violet', 'days' => null];
+        }
+
+        if ($root->isLicenceExpired()) {
+            return ['key' => 'expiree', 'label' => 'Expirée', 'tone' => 'rose', 'days' => 0];
+        }
+
+        $days = $root->joursRestants();
+        if ($days !== null && $days <= 15) {
+            return ['key' => 'bientot', 'label' => "Expire dans {$days} j", 'tone' => 'amber', 'days' => $days];
+        }
+
+        return ['key' => 'active', 'label' => 'Active' . ($days !== null ? " · {$days} j" : ''), 'tone' => 'emerald', 'days' => $days];
+    }
+
     public function nature()
     {
         return $this->belongsTo(Nature::class);

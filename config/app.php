@@ -17,6 +17,17 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Comptes SuperAdmin (console centrale /admin)
+    |--------------------------------------------------------------------------
+    | Liste d'e-mails séparés par des virgules autorisés à accéder à la console.
+    */
+    'super_admin_emails' => array_values(array_filter(array_map(
+        fn ($e) => strtolower(trim($e)),
+        explode(',', (string) env('SUPER_ADMIN_EMAILS', 'super@maboutique.com'))
+    ))),
+
+    /*
+    |--------------------------------------------------------------------------
     | Application Environment
     |--------------------------------------------------------------------------
     |

@@ -1,135 +1,156 @@
 @extends('layouts.admin')
+@section('title', 'Comptes & quotas')
 
 @section('content')
-    <div class="space-y-10 animate-fade-in">
-        <!-- Header Section -->
-        <div class="flex flex-col md:flex-row md:items-center justify-between gap-6 pb-2 border-b border-slate-200/60">
-            <div class="space-y-1">
-                <div class="inline-flex items-center gap-2 px-3 py-1 bg-brand-50 text-brand-700 rounded-full text-[10px] font-black uppercase tracking-widest mb-1">
-                    <i class="bi bi-shield-lock-fill"></i>
-                    Sécurité Haute Instance
-                </div>
-                <h1 class="text-3xl lg:text-4xl font-black text-slate-900 tracking-tight">
-                    Administrateurs <span class="text-brand-600">Système.</span>
-                </h1>
-                <p class="text-slate-500 font-semibold text-xs">
-                    Gestion des comptes administrateurs et contrôle des quotas d'expansion de boutiques.
-                </p>
-            </div>
-            <div class="flex items-center gap-3">
-                <div class="glass-card px-6 py-3.5 rounded-2xl flex items-center gap-4 shadow-sm">
-                    <div class="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center text-lg">
-                        <i class="bi bi-shield-lock-fill"></i>
-                    </div>
-                    <div>
-                        <p class="text-[10px] font-black text-slate-400 uppercase tracking-widest">Effectif Administrateur</p>
-                        <p class="text-xl font-black text-slate-900 leading-none mt-0.5">{{ $admins->total() }}</p>
-                    </div>
-                </div>
-            </div>
+<div class="space-y-6">
+    <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+            <h1 class="text-2xl font-extrabold tracking-tight sm:text-3xl">Comptes &amp; quotas</h1>
+            <p class="mt-1 text-sm text-slate-500">
+                Uniquement les <strong>{{ $comptes->count() }} administrateur(s) principaux</strong> de boutiques, classés par nature, pour gérer leur quota d'établissements.
+            </p>
         </div>
+        <button type="button" class="btn btn-primary" data-open="create-network">
+            <i class="bi bi-plus-lg"></i> Nouveau réseau
+        </button>
+    </div>
 
-        <!-- Main Table Card -->
-        <div class="glass-card rounded-[2.5rem] overflow-hidden shadow-card-soft">
-            <div class="p-8 border-b border-slate-100 bg-slate-50/50 flex items-center justify-between">
-                <h3 class="font-black text-slate-900 text-sm uppercase tracking-wider flex items-center gap-3">
-                    <i class="bi bi-person-badge-fill text-brand-600 text-lg"></i>
-                    Comptes d'Administration Système
-                </h3>
+    {{-- Filtres --}}
+    <form method="GET" action="{{ route('admin.admins.index') }}" class="card card-pad grid gap-3 sm:grid-cols-2 lg:grid-cols-12">
+        <div class="lg:col-span-6">
+            <label for="a-q" class="label">Recherche</label>
+            <input id="a-q" type="search" name="q" value="{{ request('q') }}" class="field" placeholder="Nom ou e-mail de l'administrateur principal...">
+        </div>
+        <div class="lg:col-span-4">
+            <label for="a-nature" class="label">Nature</label>
+            <select id="a-nature" name="nature_id" class="field" onchange="this.form.submit()">
+                <option value="">Toutes les natures</option>
+                @foreach ($natures as $n)
+                    <option value="{{ $n->id }}" @selected((string) request('nature_id') === (string) $n->id)>{{ $n->name }}</option>
+                @endforeach
+            </select>
+        </div>
+        <div class="flex items-end gap-2 lg:col-span-2">
+            <button type="submit" class="btn btn-primary flex-1"><i class="bi bi-search"></i> Filtrer</button>
+            @if (request()->hasAny(['q', 'nature_id']))
+                <a href="{{ route('admin.admins.index') }}" class="btn btn-ghost btn-sm" title="Réinitialiser"><i class="bi bi-arrow-counterclockwise"></i></a>
+            @endif
+        </div>
+    </form>
+
+    {{-- Groupes par nature --}}
+    @forelse ($parNature as $natureNom => $items)
+        <section class="card overflow-hidden" aria-labelledby="adm-{{ \Illuminate\Support\Str::slug($natureNom) }}">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3 sm:px-5">
+                <h2 id="adm-{{ \Illuminate\Support\Str::slug($natureNom) }}" class="text-sm font-extrabold text-slate-900">{{ $natureNom }}</h2>
+                <span class="badge tone-indigo">{{ $items->count() }} admin(s) principal(aux)</span>
             </div>
 
-            <div class="overflow-x-auto">
-                <table class="w-full text-left border-collapse">
+            <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="adm-{{ \Illuminate\Support\Str::slug($natureNom) }}">
+                <table class="rtable">
                     <thead>
-                        <tr class="border-b border-slate-100 bg-white text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                            <th class="px-8 py-5">Administrateur</th>
-                            <th class="px-8 py-5 text-center">Privilèges</th>
-                            <th class="px-8 py-5 text-center">Quota Boutiques</th>
-                            <th class="px-8 py-5 text-center">Inscription</th>
-                            <th class="px-8 py-5 text-right">Sécurité</th>
+                        <tr>
+                            <th>Administrateur principal</th>
+                            <th>Boutique principale</th>
+                            <th>Occupation</th>
+                            <th>Quota maximal</th>
+                            <th class="text-right">Actions</th>
                         </tr>
                     </thead>
-                    <tbody class="divide-y divide-slate-100 bg-white">
-                        @foreach ($admins as $admin)
-                            @if ($admin->role == 'admin' || $admin->role == 'super_admin')
-                                <tr class="hover:bg-slate-50/80 transition-colors">
-                                    <td class="px-8 py-5">
-                                        <div class="flex items-center gap-4">
-                                            <div class="w-12 h-12 rounded-2xl {{ $admin->role === 'super_admin' ? 'bg-amber-50 text-amber-600 border border-amber-200' : 'bg-brand-50 text-brand-600 border border-brand-200' }} flex items-center justify-center font-black text-base shadow-sm">
-                                                {{ substr($admin->name, 0, 1) }}
-                                            </div>
-                                            <div>
-                                                <p class="font-black text-slate-900 text-xs tracking-tight">{{ $admin->name }}</p>
-                                                <p class="text-[11px] font-semibold text-slate-400 mt-0.5">{{ $admin->email }}</p>
-                                            </div>
+                    <tbody>
+                        @foreach ($items as $c)
+                            @php
+                                $u = $c->user;
+                                $pct = $c->limit > 0 ? min(100, round(($c->used / $c->limit) * 100)) : 100;
+                            @endphp
+                            <tr>
+                                <th>
+                                    <div class="font-extrabold text-slate-900">{{ $u->name }}</div>
+                                    <div class="text-xs font-medium text-slate-500">{{ $u->email }}</div>
+                                    <div class="mt-1">
+                                        <span class="badge {{ $u->is_active ? 'tone-emerald' : 'tone-rose' }}">{{ $u->is_active ? 'Actif' : 'Désactivé' }}</span>
+                                    </div>
+                                </th>
+                                <td data-label="Boutique">
+                                    <div class="flex flex-col items-end gap-1 sm:items-start">
+                                        @foreach ($c->principales as $p)
+                                            <a href="{{ route('admin.boutiques.show', $p) }}" class="text-xs font-bold text-brand-700 hover:underline">
+                                                {{ $p->nom }}
+                                                @if ($p->filiales_count > 0)
+                                                    <span class="text-slate-400">(+{{ $p->filiales_count }})</span>
+                                                @endif
+                                            </a>
+                                        @endforeach
+                                    </div>
+                                </td>
+                                <td data-label="Occupation">
+                                    <div class="w-28">
+                                        <div class="flex justify-between text-xs font-bold">
+                                            <span>{{ $c->used }} / {{ $c->limit }}</span>
+                                            <span class="{{ $pct >= 100 ? 'text-rose-600' : 'text-slate-500' }}">{{ $pct }}%</span>
                                         </div>
-                                    </td>
-
-                                    <td class="px-8 py-5 text-center">
-                                        <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border {{ $admin->role === 'super_admin' ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-brand-50 text-brand-700 border-brand-200' }}">
-                                            <i class="{{ $admin->role === 'super_admin' ? 'bi bi-star-fill text-amber-500' : 'bi bi-shield-check text-brand-500' }}"></i>
-                                            {{ $admin->role === 'super_admin' ? 'Super Admin' : 'Admin' }}
-                                        </span>
-                                    </td>
-
-                                    <td class="px-8 py-5">
-                                        <form action="{{ route('admin.admins.update-limit', $admin->id) }}" method="POST"
-                                            class="flex items-center justify-center gap-2">
+                                        <div class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                                            <div class="h-full {{ $pct >= 100 ? 'bg-rose-500' : 'bg-brand-600' }}" style="width: {{ $pct }}%"></div>
+                                        </div>
+                                    </div>
+                                </td>
+                                <td data-label="Quota">
+                                    <form method="POST" action="{{ route('admin.admins.update-limit', $u) }}" class="flex items-center gap-1.5">
+                                        @csrf
+                                        <input type="number" name="boutique_limit" value="{{ $c->limit }}" min="{{ max(1, $c->used) }}" max="500"
+                                            aria-label="Quota de {{ $u->name }}"
+                                            class="field !min-h-9 !w-20 !px-2.5 text-center font-mono">
+                                        <button type="submit" class="btn btn-primary btn-sm">Enregistrer</button>
+                                    </form>
+                                </td>
+                                <td class="cell-actions">
+                                    <div class="flex flex-wrap items-center justify-end gap-1.5">
+                                        <button type="button" class="btn btn-ghost btn-sm" data-open="pwd-admin-dialog"
+                                            data-action="{{ route('admin.users.update-password', $u) }}" data-fill-nom="{{ $u->name }}" title="Mot de passe">
+                                            <i class="bi bi-key"></i>
+                                        </button>
+                                        <form method="POST" action="{{ route('admin.users.toggle-status', $u) }}">
                                             @csrf
-                                            <input type="number" name="boutique_limit" value="{{ $admin->boutique_limit }}" min="1"
-                                                class="w-16 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-black text-slate-900 text-center focus:bg-white focus:ring-2 focus:ring-brand-500 outline-none transition-all">
-                                            <button type="submit"
-                                                class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-emerald-50 text-slate-400 hover:text-emerald-600 hover:border-emerald-200 border border-slate-200 flex items-center justify-center transition-all cursor-pointer shadow-sm"
-                                                title="Mettre à jour le quota">
-                                                <i class="bi bi-check-lg text-sm"></i>
+                                            <button type="submit" class="btn btn-ghost btn-sm" title="{{ $u->is_active ? 'Désactiver' : 'Activer' }}">
+                                                <i class="bi {{ $u->is_active ? 'bi-person-slash text-amber-600' : 'bi-person-check text-emerald-600' }}"></i>
                                             </button>
                                         </form>
-                                    </td>
-
-                                    <td class="px-8 py-5 text-center">
-                                        <span class="text-xs font-bold text-slate-500">
-                                            {{ $admin->created_at->format('d/m/Y') }}
-                                        </span>
-                                    </td>
-
-                                    <td class="px-8 py-5 text-right">
-                                        <div class="flex items-center justify-end gap-2">
-                                            <a href="{{ route('admin.backups.dump-account', $admin->id) }}"
-                                                class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-brand-50 text-brand-700 hover:bg-brand-600 hover:text-white text-[11px] font-black transition-all shadow-sm border border-brand-200"
-                                                title="Dumper toutes les bases de données des boutiques associées à ce compte principal">
-                                                <i class="bi bi-database-fill-down"></i>
-                                                <span>Dumper BDD</span>
-                                            </a>
-                                            @if ($admin->id !== Auth::id())
-                                                <form action="{{ route('admin.admins.destroy', $admin->id) }}" method="POST"
-                                                    onsubmit="return triggerDeleteConfirm(event, 'Supprimer l\'administrateur', 'Voulez-vous vraiment supprimer définitivement le compte de {{ addslashes($admin->name) }} ? Cette action est irréversible.');">
-                                                    @csrf
-                                                    @method('DELETE')
-                                                    <button type="submit"
-                                                        class="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-500 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-                                                        title="Supprimer définitivement">
-                                                        <i class="bi bi-trash3-fill text-xs"></i>
-                                                    </button>
-                                                </form>
-                                            @else
-                                                <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-50 text-emerald-700 text-[10px] font-black uppercase tracking-wider border border-emerald-200">
-                                                    <i class="bi bi-person-check-fill"></i> Compte Actuel
-                                                </span>
-                                            @endif
-                                        </div>
-                                    </td>
-                                </tr>
-                            @endif
+                                    </div>
+                                </td>
+                            </tr>
                         @endforeach
                     </tbody>
                 </table>
             </div>
-
-            @if ($admins->hasPages())
-                <div class="p-6 border-t border-slate-100 bg-slate-50/50">
-                    {{ $admins->links() }}
-                </div>
-            @endif
+        </section>
+    @empty
+        <div class="card card-pad py-12 text-center text-sm text-slate-500">
+            <i class="bi bi-people text-3xl text-slate-300"></i>
+            <p class="mt-2 font-semibold">Aucun administrateur principal trouvé.</p>
         </div>
+    @endforelse
+</div>
+
+<dialog id="pwd-admin-dialog" class="modal" aria-labelledby="pa-title" closedby="any">
+    <div class="modal-head">
+        <div>
+            <h1 id="pa-title" class="text-base font-extrabold">Réinitialiser le mot de passe</h1>
+            <p class="text-xs text-slate-500">Administrateur : <strong data-fill="nom">—</strong></p>
+        </div>
+        <form method="dialog"><button class="btn btn-ghost btn-sm" value="cancel" aria-label="Fermer"><i class="bi bi-x-lg"></i></button></form>
     </div>
+    <form method="POST" action="" data-dynamic-action class="flex min-h-0 flex-1 flex-col">
+        @csrf
+        <div class="modal-body space-y-3">
+            <div><label for="pa-new" class="label">Nouveau mot de passe (min. 6) *</label><input id="pa-new" type="password" name="password" required minlength="6" autofocus class="field"></div>
+            <div><label for="pa-conf" class="label">Confirmation *</label><input id="pa-conf" type="password" name="password_confirmation" required minlength="6" class="field"></div>
+        </div>
+        <div class="modal-foot">
+            <button type="button" class="btn btn-ghost" onclick="this.closest('dialog').close()">Annuler</button>
+            <button type="submit" class="btn btn-primary"><i class="bi bi-check-lg"></i> Mettre à jour</button>
+        </div>
+    </form>
+</dialog>
+
+@include('admin.partials.dialog-create-network')
 @endsection

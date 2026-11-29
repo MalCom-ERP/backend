@@ -121,6 +121,22 @@ class User extends Authenticatable
         return false;
     }
 
+    /**
+     * Compte SuperAdmin : e-mail déclaré dans SUPER_ADMIN_EMAILS, ou administrateur
+     * « central » (rôle admin, rattaché à aucune boutique et propriétaire d'aucune boutique).
+     */
+    public function isSuperAdmin(): bool
+    {
+        if (strtolower(trim((string) $this->email)) !== '' &&
+            in_array(strtolower(trim((string) $this->email)), (array) config('app.super_admin_emails', []), true)) {
+            return true;
+        }
+
+        return $this->isAdminRole()
+            && empty($this->boutique_id)
+            && !Boutique::where('user_id', $this->id)->exists();
+    }
+
     public function boutique()
     {
         return $this->belongsTo(Boutique::class);

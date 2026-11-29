@@ -18,6 +18,7 @@ $app = Application::configure(basePath: dirname(__DIR__))
             'check.boutique.active' => \App\Http\Middleware\EnsureBoutiqueIsActive::class,
             'role' => \App\Http\Middleware\CheckRole::class,
             'detect.nature' => \App\Http\Middleware\DetectShopNature::class,
+            'superadmin' => \App\Http\Middleware\EnsureSuperAdmin::class,
         ]);
         
         $middleware->appendToGroup('api', [
