@@ -171,6 +171,12 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
         Route::get('stocks/valuation', [TransfertController::class, 'stockValuation']);
         Route::post('stocks/adjustment', [TransfertController::class, 'stockAdjustment'])->middleware('role:admin');
 
+        // Fournées & Gestion des Rassis (Boulangerie)
+        Route::get('fournees', [\App\Http\Controllers\FourneeController::class, 'index']);
+        Route::post('fournees', [\App\Http\Controllers\FourneeController::class, 'store']);
+        Route::get('fournees/{id}', [\App\Http\Controllers\FourneeController::class, 'show'])->whereNumber('id');
+        Route::post('fournees/{id}/annuler', [\App\Http\Controllers\FourneeController::class, 'annuler'])->whereNumber('id')->middleware('role:admin');
+
         // Expenses Routes
 
         Route::get('/expenses/dashboard', [ExpenseController::class, 'dashboard']);
