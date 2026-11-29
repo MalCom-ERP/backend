@@ -60,9 +60,9 @@ class LicenceController extends Controller
             $licenceExpired = !$isUnlimited && $licence->date_expiration && now()->greaterThan($licence->date_expiration);
             $boutiqueExpired = $rootBoutique->isLicenceExpired();
 
-            if (!$licenceExpired || !$boutiqueExpired) {
+            if (!$licenceExpired) {
                 // S'assurer que la boutique racine et ses filiales sont bien synchronisées avec cette licence valide
-                if ($boutiqueExpired && !$licenceExpired) {
+                if ($boutiqueExpired || !$rootBoutique->is_active) {
                     $rootBoutique->date_expiration_licence = $isUnlimited ? null : $licence->date_expiration;
                     $rootBoutique->is_active = true;
                     $rootBoutique->save();

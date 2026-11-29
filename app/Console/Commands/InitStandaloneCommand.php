@@ -69,7 +69,7 @@ class InitStandaloneCommand extends Command
                 'telephone' => '000000000',
                 'email' => 'contact@malcom.local',
                 'is_active' => true,
-                'date_expiration_licence' => now()->addDays(30),
+                'date_expiration_licence' => null,
                 'nature_id' => $defaultNature ? $defaultNature->id : 1,
                 'couleur_principale' => '#4f46e5',
                 'couleur_secondaire' => '#818cf8',
@@ -77,12 +77,6 @@ class InitStandaloneCommand extends Command
                 'format_facture' => 'A4',
                 'description_facture' => 'Facture de vente',
                 'footer_facture' => 'Merci pour votre confiance !',
-            ]);
-        } else {
-            // S'assurer que la licence locale a une validité initiale de 30 jours
-            $boutique->update([
-                'date_expiration_licence' => now()->addDays(30),
-                'is_active' => true
             ]);
         }
 
@@ -101,26 +95,20 @@ class InitStandaloneCommand extends Command
         }
 
         // 6. Licence Démo prédéfinie sur 30 jours (MC-DEMO-30JOURS-2026)
+        // Créée en statut 'inutilisee' lors de la première initialisation :
+        // les 30 jours démarrent dès que l'utilisateur saisit la clé depuis le site vitrine.
         $demoKey = 'MC-DEMO-30JOURS-2026';
-        $licence = Licence::where('boutique_id', $boutique->id)->first();
+        $licence = Licence::where('cle_licence', $demoKey)->first()
+            ?: Licence::where('boutique_id', $boutique->id)->first();
         if (!$licence) {
             $this->info("🔑 Création de la licence Démo 30 jours ({$demoKey})...");
             Licence::create([
                 'boutique_id' => $boutique->id,
                 'cle_licence' => $demoKey,
-                'duree_jours' => 30, // 30 jours d'essai gratuit
-                'statut' => 'active',
-                'date_activation' => now(),
-                'date_expiration' => now()->addDays(30),
-                'note' => 'Licence Démo Gratuite (validité 30 jours)'
-            ]);
-        } else {
-            $licence->update([
-                'cle_licence' => $demoKey,
-                'duree_jours' => 30,
-                'statut' => 'active',
-                'date_activation' => now(),
-                'date_expiration' => now()->addDays(30),
+                'duree_jours' => 30, // 30 jours d'essai gratuit à compter de l'activation
+                'statut' => 'inutilisee',
+                'date_activation' => null,
+                'date_expiration' => null,
                 'note' => 'Licence Démo Gratuite (validité 30 jours)'
             ]);
         }

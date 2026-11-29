@@ -161,7 +161,7 @@ return new class extends Migration
             // Nettoyer tout reliquat de data-URI base64 tronquée à 255 caractères (illisible)
             DB::table('boutiques')
                 ->where('logo', 'like', 'data:image/%')
-                ->whereRaw('CHAR_LENGTH(logo) <= 260')
+                ->whereRaw('LENGTH(logo) <= 260')
                 ->update(['logo' => null]);
         }
 
