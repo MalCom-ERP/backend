@@ -24,6 +24,7 @@ class SuperAdminSeeder extends Seeder
                 'email' => 'super@maboutique.com',
                 'password' => 'Skypper19@', // Will be hashed by mutator or we should hash it if no mutator
                 'role' => 'admin', // Ensure 'admin' is in the Enum
+                'is_active' => true,
                 'email_verified_at' => now(),
                 'remember_token' => Str::random(10),
             ]);
