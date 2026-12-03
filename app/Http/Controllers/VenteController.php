@@ -514,6 +514,55 @@ class VenteController extends Controller
             ->where('boutique_id', $boutique_id)
             ->whereIn('statut', ['validee', 'payee', 'credit'])
             ->orderBy('created_at', 'DESC')->get();
+
+        // --- Statistiques financières par vente (synthèse affichée en bas de l'historique) ---
+        // Prix d'achat courant du stock (repli si aucun mouvement d'inventaire historique).
+        $stocksPrixAchat = Stock::where('boutique_id', $boutique_id)->pluck('prix_achat', 'produit_id');
+
+        // Prix d'achat historique figé au moment de la vente (mouvements 'retrait' liés à la vente).
+        $prixHistoriques = [];
+        foreach (array_chunk($ventes->pluck('id')->all(), 1000) as $chunk) {
+            Inventaire::where('boutique_id', $boutique_id)
+                ->whereIn('vente_id', $chunk)
+                ->where('type', 'retrait')
+                ->whereNotNull('produit_id')
+                ->get(['vente_id', 'produit_id', 'prix_achat'])
+                ->each(function ($inv) use (&$prixHistoriques) {
+                    if ($inv->prix_achat !== null) {
+                        $prixHistoriques[$inv->vente_id . ':' . $inv->produit_id] = (float) $inv->prix_achat;
+                    }
+                });
+        }
+
+        foreach ($ventes as $vente) {
+            $articles = 0.0;
+            $coutAchat = 0.0;
+            foreach ($vente->detailVentes as $d) {
+                $qte = (float) $d->quantite;
+                // Quantité convertie en unité de base (kg, litre, pièce...) selon le conditionnement vendu.
+                $facteur = max(0.001, (float) ($d->quantite_conditionnement ?: 1));
+                $qteBase = round($qte * $facteur, 3);
+                $prixAchatBase = $prixHistoriques[$vente->id . ':' . $d->produit_id]
+                    ?? (float) ($stocksPrixAchat[$d->produit_id] ?? ($d->produit->prix_achat ?? 0));
+                $coutLigne = round($qteBase * $prixAchatBase, 2);
+                $d->setAttribute('prix_achat_unitaire', $prixAchatBase);
+                $d->setAttribute('cout_achat_ligne', $coutLigne);
+                $articles += $qte;
+                $coutAchat += $coutLigne;
+            }
+            $total = (float) $vente->montant_total;
+            // Montant réellement encaissé : pour un crédit, on retire le reste à payer.
+            $estCredit = $vente->type_paiement === 'credit' || $vente->statut === 'credit';
+            $montantAcquis = $estCredit
+                ? max(0, round($total - max(0, (float) ($vente->montant_restant ?? 0)), 2))
+                : round($total, 2);
+
+            $vente->setAttribute('articles_vendus_qte', round($articles, 3));
+            $vente->setAttribute('cout_achat_total', round($coutAchat, 2));
+            $vente->setAttribute('montant_acquis', $montantAcquis);
+            $vente->setAttribute('benefice_net', round($total - $coutAchat, 2));
+        }
+
         return response()->json($ventes, 200);
     }
 

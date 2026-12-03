@@ -12,7 +12,7 @@ class Vente extends Model
     use HasFactory;
     protected $guarded = [];
     protected $casts = [
-        'date_vente' => 'date',
+        'date_vente' => 'date:Y-m-d',
         'montant_total' => 'float',
         'montant_avance' => 'float',
         'montant_restant' => 'float',

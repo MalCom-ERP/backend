@@ -15,7 +15,7 @@ class BackupAccountsCommand extends Command
     /**
      * Signature de la commande Artisan.
      */
-    protected $signature = 'backup:accounts {--retention=14 : Nombre de jours de conservation des sauvegardes}';
+    protected $signature = 'backup:accounts {--retention=0 : Jours de conservation (0 = garder uniquement la dernière sauvegarde, les anciennes sont supprimées)}';
 
     /**
      * Description de la commande.
@@ -27,7 +27,9 @@ class BackupAccountsCommand extends Command
         @ini_set('memory_limit', '512M');
         @set_time_limit(600);
 
-        $retentionDays = max(1, (int)$this->option('retention'));
+        $retentionDays = max(0, (int)$this->option('retention'));
+        // Fichiers créés lors de cette exécution (jamais supprimés par la rotation).
+        $freshFiles = [];
         $timestamp = Carbon::now()->format('Y-m-d_H-i-s');
         $backupController = app(BackupController::class);
 
@@ -46,6 +48,9 @@ class BackupAccountsCommand extends Command
         if ($outGlobal) {
             $backupController->writeFullDatabaseSqlDump($outGlobal);
             fclose($outGlobal);
+            if (filesize($globalFile) > 0) {
+                $freshFiles[] = realpath($globalFile);
+            }
             $this->info("✅ Sauvegarde globale créée : " . basename($globalFile));
         }
 
@@ -77,19 +82,41 @@ class BackupAccountsCommand extends Command
                     $user->id
                 );
                 fclose($outAccount);
+                if (filesize($filePath) > 0) {
+                    $freshFiles[] = realpath($filePath);
+                }
                 $accountCount++;
                 $this->info("   ↳ Compte Principal [{$user->name}] (" . count($boutiqueIds) . " boutique(s)) sauvegardé.");
             }
         }
 
-        // 3. Rotation et nettoyage des sauvegardes de plus de X jours
-        $cutoff = Carbon::now()->subDays($retentionDays)->getTimestamp();
+        // 3. Rotation des sauvegardes
+        //    - retention = 0 : on ne garde QUE la sauvegarde qui vient d'être créée (global + par compte),
+        //      toutes les précédentes sont supprimées pour éviter de saturer le disque du serveur.
+        //    - retention > 0 : suppression des fichiers plus vieux que X jours.
         $deletedCount = 0;
+        $cutoff = Carbon::now()->subDays($retentionDays)->getTimestamp();
 
-        foreach (File::allFiles($baseDir) as $file) {
-            if ($file->getMTime() < $cutoff && Str::endsWith($file->getFilename(), ['.sql', '.gz'])) {
-                File::delete($file->getPathname());
-                $deletedCount++;
+        // Sécurité : si aucune nouvelle sauvegarde n'a pu être écrite, on ne supprime rien.
+        if ($retentionDays > 0 || !empty($freshFiles)) {
+            foreach (File::allFiles($baseDir) as $file) {
+                if (!Str::endsWith($file->getFilename(), ['.sql', '.gz'])) {
+                    continue;
+                }
+                $isOld = $retentionDays <= 0
+                    ? !in_array(realpath($file->getPathname()), $freshFiles, true)
+                    : $file->getMTime() < $cutoff;
+                if ($isOld) {
+                    File::delete($file->getPathname());
+                    $deletedCount++;
+                }
+            }
+
+            // Suppression des dossiers de comptes devenus vides.
+            foreach (File::directories($accountsDir) as $dir) {
+                if (empty(File::allFiles($dir))) {
+                    File::deleteDirectory($dir);
+                }
             }
         }
 
@@ -98,6 +125,7 @@ class BackupAccountsCommand extends Command
             'last_run_at' => Carbon::now()->toIso8601String(),
             'last_run_formatted' => Carbon::now()->format('d/m/Y à H:i:s'),
             'accounts_backed_up' => $accountCount,
+            'mode' => $retentionDays <= 0 ? 'latest_only' : 'days',
             'retention_days' => $retentionDays,
             'pruned_files' => $deletedCount,
         ], JSON_PRETTY_PRINT));

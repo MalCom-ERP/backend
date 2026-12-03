@@ -721,7 +721,7 @@ class SuperAdminController extends Controller
 
     public function backupsRunNow()
     {
-        \Illuminate\Support\Facades\Artisan::call('backup:accounts', ['--retention' => 14]);
+        \Illuminate\Support\Facades\Artisan::call('backup:accounts', ['--retention' => 0]);
 
         return back()->with('success', 'Sauvegarde complète de tous les comptes principaux et de la base globale générée.');
     }

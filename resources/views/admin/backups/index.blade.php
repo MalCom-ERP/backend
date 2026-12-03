@@ -24,7 +24,7 @@
     {{-- Statut planification --}}
     <div class="card card-pad flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div class="flex items-center gap-2.5 text-sm font-bold">
-            <span class="badge tone-emerald"><i class="bi bi-clock-fill"></i> Planifié (02h00 UTC · 14 jours)</span>
+            <span class="badge tone-emerald"><i class="bi bi-clock-fill"></i> Planifié (02h00 UTC · rotation quotidienne : seule la dernière sauvegarde est conservée)</span>
             <span class="text-slate-600">{{ $principalAccounts->count() }} compte(s) principal(aux) couvert(s)</span>
         </div>
         <div class="text-xs font-semibold text-slate-500">
