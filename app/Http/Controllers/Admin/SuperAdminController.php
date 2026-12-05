@@ -7,6 +7,7 @@ use App\Models\Boutique;
 use App\Models\Licence;
 use App\Models\Nature;
 use App\Models\User;
+use App\Services\GoogleDriveBackupService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
@@ -93,6 +94,8 @@ class SuperAdminController extends Controller
             'utilisateurs' => $usersCount,
             'actives' => $states->filter(fn ($s) => in_array($s['key'], ['active', 'illimitee', 'bientot'], true))->count(),
             'bientot' => $states->where('key', 'bientot')->count(),
+            'critiques_j3' => $states->filter(fn ($s) => $s['key'] === 'bientot' && ($s['days'] ?? 99) <= 3)->count(),
+            'alertes_j7' => $states->filter(fn ($s) => $s['key'] === 'bientot' && ($s['days'] ?? 99) > 3 && ($s['days'] ?? 99) <= 7)->count(),
             'expirees' => $states->where('key', 'expiree')->count(),
             'suspendues' => $states->where('key', 'suspendue')->count(),
         ];
@@ -117,8 +120,70 @@ class SuperAdminController extends Controller
             ->sortByDesc('reseaux');
 
         $derniers = $roots->sortByDesc('created_at')->take(5)->values();
+        $systemHealth = $this->collectSystemHealth();
 
-        return view('admin.dashboard', compact('kpis', 'aSurveiller', 'states', 'parNature', 'derniers', 'filialesParRoot'));
+        return view('admin.dashboard', compact('kpis', 'aSurveiller', 'states', 'parNature', 'derniers', 'filialesParRoot', 'systemHealth'));
+    }
+
+    private function collectSystemHealth(): array
+    {
+        $diskTotal = @disk_total_space('/') ?: 0;
+        $diskFree = @disk_free_space('/') ?: 0;
+        $diskUsed = max(0, $diskTotal - $diskFree);
+        $usedPct = $diskTotal > 0 ? round(($diskUsed / $diskTotal) * 100, 1) : 0.0;
+
+        $backupsDir = storage_path('app/backups');
+        $backupsBytes = 0;
+        if (File::isDirectory($backupsDir)) {
+            foreach (File::allFiles($backupsDir) as $f) {
+                $backupsBytes += $f->getSize();
+            }
+        }
+
+        $lastBackupMeta = null;
+        $metaPath = "{$backupsDir}/last_backup.json";
+        if (File::exists($metaPath)) {
+            $lastBackupMeta = json_decode(File::get($metaPath), true);
+        }
+
+        $lastRunAt = !empty($lastBackupMeta['last_run_at']) ? Carbon::parse($lastBackupMeta['last_run_at']) : null;
+        $backupFresh = $lastRunAt ? $lastRunAt->greaterThanOrEqualTo(Carbon::now()->subHours(26)) : false;
+
+        $driveService = app(GoogleDriveBackupService::class);
+        $driveCfg = $driveService->getConfig();
+
+        $errorsToday = 0;
+        $logPath = storage_path('logs/laravel.log');
+        if (File::isFile($logPath) && File::size($logPath) > 0) {
+            $size = File::size($logPath);
+            $fh = @fopen($logPath, 'rb');
+            if ($fh) {
+                $readBytes = min($size, 524288);
+                fseek($fh, -$readBytes, SEEK_END);
+                $chunk = fread($fh, $readBytes) ?: '';
+                fclose($fh);
+                $today = Carbon::now()->format('Y-m-d');
+                $errorsToday = preg_match_all('/\[' . preg_quote($today, '/') . '[^\]]*\]\s+\w+\.ERROR:/', $chunk) ?: 0;
+            }
+        }
+
+        return [
+            'disk_total_gb' => round($diskTotal / 1073741824, 1),
+            'disk_free_gb' => round($diskFree / 1073741824, 1),
+            'disk_used_gb' => round($diskUsed / 1073741824, 1),
+            'disk_used_pct' => $usedPct,
+            'backups_mb' => round($backupsBytes / 1048576, 2),
+            'last_backup_formatted' => $lastBackupMeta['last_run_formatted'] ?? null,
+            'backup_fresh' => $backupFresh,
+            'drive_connected' => $driveService->isConnected(),
+            'drive_email' => $driveCfg['connected_email'] ?? null,
+            'drive_last_sync' => !empty($driveCfg['last_sync_at'])
+                ? Carbon::parse($driveCfg['last_sync_at'])->format('d/m/Y H:i')
+                : null,
+            'drive_last_status' => $driveCfg['last_sync_status'] ?? null,
+            'drive_last_error' => $driveCfg['last_error'] ?? null,
+            'errors_today' => $errorsToday,
+        ];
     }
 
     /* ------------------------------------------------------------------ */
@@ -716,33 +781,52 @@ class SuperAdminController extends Controller
             $lastBackupMeta = json_decode(File::get($metaPath), true);
         }
 
-        return view('admin.backups.index', compact('parNature', 'principalAccounts', 'globalBackups', 'lastBackupMeta'));
+        $driveService = app(GoogleDriveBackupService::class);
+        $driveConfig = $driveService->getConfig();
+        $driveConnected = $driveService->isConnected();
+        $driveConfigured = $driveService->isConfigured();
+        $driveRedirectUri = route('admin.backups.gdrive.callback');
+
+        return view('admin.backups.index', compact(
+            'parNature',
+            'principalAccounts',
+            'globalBackups',
+            'lastBackupMeta',
+            'driveConfig',
+            'driveConnected',
+            'driveConfigured',
+            'driveRedirectUri'
+        ));
     }
 
     public function backupsRunNow()
     {
         \Illuminate\Support\Facades\Artisan::call('backup:accounts', ['--retention' => 0]);
 
-        return back()->with('success', 'Sauvegarde complète de tous les comptes principaux et de la base globale générée.');
+        return back()->with('success', 'Sauvegarde compressée (.sql.gz) de tous les comptes principaux et de la base globale générée.');
     }
 
-    public function dumpGlobal()
+    public function dumpGlobal(Request $request)
     {
         @ini_set('memory_limit', '512M');
         @set_time_limit(300);
 
         $backupController = app(\App\Http\Controllers\BackupController::class);
         $dbName = config('database.connections.mysql.database') ?: 'malcom_prod';
-        $filename = "dump_global_malcom_{$dbName}_" . Carbon::now()->format('Y-m-d_H-i-s') . '.sql';
+        $baseName = "dump_global_malcom_{$dbName}_" . Carbon::now()->format('Y-m-d_H-i-s');
+
+        if ($request->boolean('gzip')) {
+            return $this->streamCompressedDump("{$baseName}.sql.gz", fn ($out) => $backupController->writeFullDatabaseSqlDump($out));
+        }
 
         return response()->stream(function () use ($backupController) {
             $out = fopen('php://output', 'w');
             $backupController->writeFullDatabaseSqlDump($out);
             fclose($out);
-        }, 200, $this->sqlHeaders($filename));
+        }, 200, $this->sqlHeaders("{$baseName}.sql"));
     }
 
-    public function dumpAccount(User $user)
+    public function dumpAccount(Request $request, User $user)
     {
         @ini_set('memory_limit', '512M');
         @set_time_limit(300);
@@ -750,18 +834,26 @@ class SuperAdminController extends Controller
         $backupController = app(\App\Http\Controllers\BackupController::class);
         $boutiqueIds = $backupController->getBoutiqueIdsForAccount($user);
         $slug = Str::slug($user->name ?: 'compte-' . $user->id);
-        $filename = "dump_compte_principal_{$slug}_" . Carbon::now()->format('Y-m-d_H-i-s') . '.sql';
+        $baseName = "dump_compte_principal_{$slug}_" . Carbon::now()->format('Y-m-d_H-i-s');
 
-        return response()->stream(function () use ($backupController, $user, $boutiqueIds) {
-            $out = fopen('php://output', 'w');
+        $writer = function ($out) use ($backupController, $user, $boutiqueIds) {
             $backupController->writeScopedBoutiquesSqlDump(
                 $out,
                 $boutiqueIds,
                 "COMPTE PRINCIPAL #{$user->id} : {$user->name} ({$user->email})",
                 $user->id
             );
+        };
+
+        if ($request->boolean('gzip')) {
+            return $this->streamCompressedDump("{$baseName}.sql.gz", $writer);
+        }
+
+        return response()->stream(function () use ($writer) {
+            $out = fopen('php://output', 'w');
+            $writer($out);
             fclose($out);
-        }, 200, $this->sqlHeaders($filename));
+        }, 200, $this->sqlHeaders("{$baseName}.sql"));
     }
 
     public function dumpBoutique(Request $request, Boutique $boutique)
@@ -796,7 +888,136 @@ class SuperAdminController extends Controller
             return back()->withErrors(['error' => 'Le fichier de sauvegarde demandé est introuvable.']);
         }
 
-        return response()->download($fullPath);
+        $headers = str_ends_with(strtolower($fullPath), '.gz')
+            ? ['Content-Type' => 'application/gzip']
+            : ['Content-Type' => 'application/sql; charset=utf-8'];
+
+        return response()->download($fullPath, basename($fullPath), $headers);
+    }
+
+    public function googleDriveSaveConfig(Request $request, GoogleDriveBackupService $driveService)
+    {
+        $validated = $request->validate([
+            'client_id' => 'required|string|max:255',
+            'client_secret' => 'nullable|string|max:255',
+            'folder_id' => 'nullable|string|max:120',
+            'folder_name' => 'nullable|string|max:80',
+        ]);
+
+        $current = $driveService->getConfig();
+        $secret = trim((string) ($validated['client_secret'] ?? ''));
+        if ($secret === '' && !empty($current['client_secret'])) {
+            $secret = $current['client_secret'];
+        }
+
+        if ($secret === '') {
+            return back()->withErrors(['error' => 'Le Client Secret OAuth est requis lors de la configuration initiale.']);
+        }
+
+        $driveService->saveConfig([
+            'client_id' => trim($validated['client_id']),
+            'client_secret' => $secret,
+            'folder_id' => trim((string) ($validated['folder_id'] ?? '')),
+            'folder_name' => trim((string) ($validated['folder_name'] ?? '')) ?: 'MalCom-Backups',
+            'include_accounts' => $request->boolean('include_accounts'),
+        ]);
+
+        return back()->with('success', 'Configuration Google Drive enregistrée. Cliquez sur « Connecter mon Google Drive » pour autoriser l\'envoi.');
+    }
+
+    public function googleDriveConnect(Request $request, GoogleDriveBackupService $driveService)
+    {
+        if (!$driveService->isConfigured()) {
+            return back()->withErrors(['error' => 'Enregistrez d\'abord votre Client ID et Client Secret Google Cloud.']);
+        }
+
+        $state = Str::random(32);
+        $request->session()->put('gdrive_oauth_state', $state);
+        $redirectUri = route('admin.backups.gdrive.callback');
+
+        return redirect()->away($driveService->getAuthorizationUrl($redirectUri, $state));
+    }
+
+    public function googleDriveCallback(Request $request, GoogleDriveBackupService $driveService)
+    {
+        if ($request->filled('error')) {
+            return redirect()->route('admin.backups.index')
+                ->withErrors(['error' => 'Autorisation Google Drive annulée : ' . $request->query('error')]);
+        }
+
+        $expectedState = $request->session()->pull('gdrive_oauth_state');
+        if (!$expectedState || !hash_equals((string) $expectedState, (string) $request->query('state'))) {
+            return redirect()->route('admin.backups.index')
+                ->withErrors(['error' => 'Jeton de sécurité OAuth invalide. Veuillez relancer la connexion.']);
+        }
+
+        $code = (string) $request->query('code', '');
+        if ($code === '') {
+            return redirect()->route('admin.backups.index')
+                ->withErrors(['error' => 'Code d\'autorisation manquant dans la réponse Google.']);
+        }
+
+        try {
+            $cfg = $driveService->exchangeCode($code, route('admin.backups.gdrive.callback'));
+            $email = $cfg['connected_email'] ? " ({$cfg['connected_email']})" : '';
+            return redirect()->route('admin.backups.index')
+                ->with('success', "Google Drive connecté avec succès{$email}. Les sauvegardes quotidiennes .sql.gz y seront envoyées.");
+        } catch (\Throwable $e) {
+            return redirect()->route('admin.backups.index')
+                ->withErrors(['error' => $e->getMessage()]);
+        }
+    }
+
+    public function googleDriveSyncNow(GoogleDriveBackupService $driveService)
+    {
+        if (!$driveService->isConnected()) {
+            return back()->withErrors(['error' => 'Connectez d\'abord votre compte Google Drive.']);
+        }
+
+        try {
+            // Génère une sauvegarde fraîche .sql.gz + lance la rotation locale & Google Drive.
+            \Illuminate\Support\Facades\Artisan::call('backup:accounts', ['--retention' => 0]);
+            $cfg = $driveService->getConfig();
+            if (($cfg['last_sync_status'] ?? '') === 'error') {
+                return back()->withErrors(['error' => 'Sauvegarde locale créée, mais échec Google Drive : ' . ($cfg['last_error'] ?? 'erreur inconnue')]);
+            }
+
+            $count = count($cfg['last_uploaded_files'] ?? []);
+            return back()->with('success', "Sauvegarde compressée (.sql.gz) synchronisée sur Google Drive ({$count} fichier(s), anciennes copies purgées).");
+        } catch (\Throwable $e) {
+            return back()->withErrors(['error' => 'Erreur lors de la synchronisation Google Drive : ' . $e->getMessage()]);
+        }
+    }
+
+    public function googleDriveDisconnect(GoogleDriveBackupService $driveService)
+    {
+        $driveService->disconnect();
+
+        return back()->with('success', 'Compte Google Drive déconnecté.');
+    }
+
+    private function streamCompressedDump(string $downloadFilename, callable $writer)
+    {
+        $tmpPath = tempnam(sys_get_temp_dir(), 'malcom_gz_');
+        if ($tmpPath === false) {
+            abort(500, 'Impossible de créer le fichier temporaire de compression.');
+        }
+
+        $gzPath = $tmpPath . '.sql.gz';
+        @unlink($tmpPath);
+
+        $out = fopen("compress.zlib://{$gzPath}", 'wb');
+        if (!$out) {
+            abort(500, 'Impossible d\'ouvrir le flux de compression gzip.');
+        }
+
+        $writer($out);
+        fclose($out);
+
+        return response()->download($gzPath, $downloadFilename, [
+            'Content-Type' => 'application/gzip',
+            'Pragma' => 'no-cache',
+        ])->deleteFileAfterSend(true);
     }
 
     public function deleteBackupFile(Request $request)

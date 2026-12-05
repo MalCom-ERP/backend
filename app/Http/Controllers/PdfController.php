@@ -17,13 +17,16 @@ class PdfController extends Controller
     public function generatePdf(Request $request)
     {
         $request->validate([
-            'type' => 'required|in:facture,bordereau,bon_enlevement,bon_commande_achat,proforma,recu_credit,inventaire,rapport_journalier,rapport_hebdomadaire,journal,grand_livre,balance,compte_resultat,bilan',
+            'type' => 'required|in:facture,bordereau,bon_enlevement,bon_commande_achat,proforma,recu_credit,inventaire,rapport_journalier,rapport_hebdomadaire,historique_ventes,ticket_z,journal,grand_livre,balance,compte_resultat,bilan',
             'id' => 'nullable|integer',
             'boutique_id' => 'nullable|integer',
             'start_date' => 'nullable|date',
             'end_date' => 'nullable|date',
             'week' => 'nullable|string|max:12',
             'date' => 'nullable|date',
+            'status' => 'nullable|string|max:30',
+            'annee' => 'nullable|integer',
+            'search' => 'nullable|string|max:120',
             'produit_id' => 'nullable|integer',
             'journal_id' => 'nullable|integer',
             'compte_id' => 'nullable|integer'
@@ -48,6 +51,8 @@ class PdfController extends Controller
                 'inventaire' => 'pdf.inventaire',
                 'rapport_journalier' => 'pdf.rapport_journalier',
                 'rapport_hebdomadaire' => 'pdf.rapport_hebdomadaire',
+                'historique_ventes' => 'pdf.historique_ventes',
+                'ticket_z' => 'pdf.ticket_z',
                 'journal' => 'pdf.compta.journal',
                 'grand_livre' => 'pdf.compta.grand_livre',
                 'balance' => 'pdf.compta.balance',
@@ -60,10 +65,11 @@ class PdfController extends Controller
                 'inventaire', 'journal', 'grand_livre', 'balance', 'bilan' => 'landscape',
                 default => 'portrait'
             };
+            $paper = $type === 'ticket_z' ? [0, 0, 226.77, 720] : 'a4';
             
             // Generate PDF
             $pdf = PDF::loadView($template, $data)
-                ->setPaper('a4', $orientation)
+                ->setPaper($paper, $orientation)
                 ->setOptions([
                     'isHtml5ParserEnabled' => true,
                     'isRemoteEnabled' => true,
@@ -100,6 +106,8 @@ class PdfController extends Controller
                 'inventaire' => 'pdf.inventaire',
                 'rapport_journalier' => 'pdf.rapport_journalier',
                 'rapport_hebdomadaire' => 'pdf.rapport_hebdomadaire',
+                'historique_ventes' => 'pdf.historique_ventes',
+                'ticket_z' => 'pdf.ticket_z',
                 'journal' => 'pdf.compta.journal',
                 'grand_livre' => 'pdf.compta.grand_livre',
                 'balance' => 'pdf.compta.balance',
@@ -111,9 +119,10 @@ class PdfController extends Controller
                 'inventaire', 'journal', 'grand_livre', 'balance', 'bilan' => 'landscape',
                 default => 'portrait'
             };
+            $paper = $type === 'ticket_z' ? [0, 0, 226.77, 720] : 'a4';
             
             $pdf = PDF::loadView($template, $data)
-                ->setPaper('a4', $orientation)
+                ->setPaper($paper, $orientation)
                 ->setOptions([
                     'isHtml5ParserEnabled' => true,
                     'isRemoteEnabled' => true,
@@ -333,6 +342,32 @@ class PdfController extends Controller
                 $data = $controller->loadWeeklyReportData($activeBoutique->id, $startDate, $endDate);
                 $data['boutique'] = $activeBoutique;
                 return $data;
+
+            case 'historique_ventes':
+            case 'ticket_z':
+                $boutique = $activeBoutique;
+                $venteCtrl = app(VenteController::class);
+                $req = request();
+                /** @var \App\Models\User|null $authUser */
+                $authUser = $user;
+                $canSeeProfit = $authUser ? $authUser->isAdminRole() : false;
+                $ventes = $venteCtrl->fetchFilteredHistorique((int) $boutique->id, $req, $canSeeProfit);
+                $summary = $venteCtrl->summarizeHistorique($ventes, $canSeeProfit);
+
+                return [
+                    'boutique' => $boutique,
+                    'ventes' => $ventes,
+                    'summary' => $summary,
+                    'isAdmin' => $canSeeProfit,
+                    'filters' => [
+                        'start_date' => $req->input('start_date') ?: null,
+                        'end_date' => $req->input('end_date') ?: null,
+                        'status' => $req->input('status') ?: null,
+                        'annee' => $req->input('annee') ?: null,
+                        'search' => $req->input('search') ?: null,
+                    ],
+                    'date' => now(),
+                ];
 
             case 'journal':
                 $boutique = $activeBoutique;

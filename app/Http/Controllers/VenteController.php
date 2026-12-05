@@ -502,68 +502,198 @@ class VenteController extends Controller
         }
     }
 
-    public function historiqueVente()
+    public function historiqueVente(Request $request)
     {
         $boutique_id = $this->getBoutiqueId();
-        $ventes = Vente::with([
+        /** @var \App\Models\User|null $authUser */
+        $authUser = Auth::user();
+        $canSeeProfit = $authUser ? $authUser->isAdminRole() : false;
+
+        $ventes = $this->fetchFilteredHistorique((int) $boutique_id, $request, $canSeeProfit);
+
+        return response()->json($ventes, 200);
+    }
+
+    /**
+     * Charge et enrichit les ventes filtrées pour l'historique et les exports PDF / Ticket Z.
+     * Les marges et coûts d'achat sont strictement réservés aux rôles administrateur.
+     */
+    public function fetchFilteredHistorique(int $boutiqueId, Request $request, bool $canSeeProfit)
+    {
+        $statusFilter = strtolower(trim((string) ($request->input('status') ?: $request->input('statut', ''))));
+        $startDate = trim((string) $request->input('start_date', ''));
+        $endDate = trim((string) $request->input('end_date', ''));
+        $annee = trim((string) $request->input('annee', ''));
+        $search = trim((string) $request->input('search', ''));
+
+        $query = Vente::with([
             'detailVentes.produit',
             'user',
             'client',
-            'bonEnlevement.entrepot'
-        ])
-            ->where('boutique_id', $boutique_id)
-            ->whereIn('statut', ['validee', 'payee', 'credit'])
-            ->orderBy('created_at', 'DESC')->get();
+            'bonEnlevement.entrepot',
+        ])->where('boutique_id', $boutiqueId);
 
-        // --- Statistiques financières par vente (synthèse affichée en bas de l'historique) ---
-        // Prix d'achat courant du stock (repli si aucun mouvement d'inventaire historique).
-        $stocksPrixAchat = Stock::where('boutique_id', $boutique_id)->pluck('prix_achat', 'produit_id');
+        if ($statusFilter === 'payee' || $statusFilter === 'validee') {
+            $query->whereIn('statut', ['payee', 'validee']);
+        } elseif ($statusFilter === 'credit') {
+            $query->where('statut', 'credit');
+        } elseif ($statusFilter === 'proforma') {
+            $query->where('statut', 'proforma');
+        } else {
+            $query->whereIn('statut', ['validee', 'payee', 'credit']);
+        }
 
-        // Prix d'achat historique figé au moment de la vente (mouvements 'retrait' liés à la vente).
+        if ($startDate !== '' && preg_match('/^\d{4}-\d{2}-\d{2}/', $startDate)) {
+            $query->whereDate('date_vente', '>=', substr($startDate, 0, 10));
+        }
+
+        if ($endDate !== '' && preg_match('/^\d{4}-\d{2}-\d{2}/', $endDate)) {
+            $query->whereDate('date_vente', '<=', substr($endDate, 0, 10));
+        }
+
+        if ($annee !== '' && ctype_digit($annee)) {
+            $query->whereYear('date_vente', (int) $annee);
+        }
+
+        if ($search !== '') {
+            $cleanId = ltrim($search, '#0');
+            $query->where(function ($q) use ($search, $cleanId) {
+                $q->where('id', 'like', "%{$search}%")
+                    ->orWhere('client_nom', 'like', "%{$search}%")
+                    ->orWhereHas('client', fn ($c) => $c->where('nom', 'like', "%{$search}%"))
+                    ->orWhereHas('user', fn ($u) => $u->where('name', 'like', "%{$search}%"))
+                    ->orWhereHas('detailVentes.produit', function ($p) use ($search) {
+                        $p->where('nom', 'like', "%{$search}%")
+                            ->orWhere('reference', 'like', "%{$search}%")
+                            ->orWhere('code_barre', 'like', "%{$search}%");
+                    });
+                if ($cleanId !== '' && ctype_digit($cleanId)) {
+                    $q->orWhere('id', (int) $cleanId);
+                }
+            });
+        }
+
+        $ventes = $query->orderBy('created_at', 'DESC')->get();
+
+        // Coûts d'achat chargés uniquement si l'utilisateur a le rôle administrateur.
+        $stocksPrixAchat = collect();
         $prixHistoriques = [];
-        foreach (array_chunk($ventes->pluck('id')->all(), 1000) as $chunk) {
-            Inventaire::where('boutique_id', $boutique_id)
-                ->whereIn('vente_id', $chunk)
-                ->where('type', 'retrait')
-                ->whereNotNull('produit_id')
-                ->get(['vente_id', 'produit_id', 'prix_achat'])
-                ->each(function ($inv) use (&$prixHistoriques) {
-                    if ($inv->prix_achat !== null) {
-                        $prixHistoriques[$inv->vente_id . ':' . $inv->produit_id] = (float) $inv->prix_achat;
-                    }
-                });
+
+        if ($canSeeProfit) {
+            $stocksPrixAchat = Stock::where('boutique_id', $boutiqueId)->pluck('prix_achat', 'produit_id');
+            foreach (array_chunk($ventes->pluck('id')->all(), 1000) as $chunk) {
+                Inventaire::where('boutique_id', $boutiqueId)
+                    ->whereIn('vente_id', $chunk)
+                    ->where('type', 'retrait')
+                    ->whereNotNull('produit_id')
+                    ->get(['vente_id', 'produit_id', 'prix_achat'])
+                    ->each(function ($inv) use (&$prixHistoriques) {
+                        if ($inv->prix_achat !== null) {
+                            $prixHistoriques[$inv->vente_id . ':' . $inv->produit_id] = (float) $inv->prix_achat;
+                        }
+                    });
+            }
         }
 
         foreach ($ventes as $vente) {
             $articles = 0.0;
             $coutAchat = 0.0;
+
             foreach ($vente->detailVentes as $d) {
                 $qte = (float) $d->quantite;
-                // Quantité convertie en unité de base (kg, litre, pièce...) selon le conditionnement vendu.
-                $facteur = max(0.001, (float) ($d->quantite_conditionnement ?: 1));
-                $qteBase = round($qte * $facteur, 3);
-                $prixAchatBase = $prixHistoriques[$vente->id . ':' . $d->produit_id]
-                    ?? (float) ($stocksPrixAchat[$d->produit_id] ?? ($d->produit->prix_achat ?? 0));
-                $coutLigne = round($qteBase * $prixAchatBase, 2);
-                $d->setAttribute('prix_achat_unitaire', $prixAchatBase);
-                $d->setAttribute('cout_achat_ligne', $coutLigne);
                 $articles += $qte;
-                $coutAchat += $coutLigne;
+
+                if ($canSeeProfit) {
+                    $facteur = max(0.001, (float) ($d->quantite_conditionnement ?: 1));
+                    $qteBase = round($qte * $facteur, 3);
+                    $prixAchatBase = $prixHistoriques[$vente->id . ':' . $d->produit_id]
+                        ?? (float) ($stocksPrixAchat[$d->produit_id] ?? ($d->produit->prix_achat ?? 0));
+                    $coutLigne = round($qteBase * $prixAchatBase, 2);
+                    $d->setAttribute('prix_achat_unitaire', $prixAchatBase);
+                    $d->setAttribute('cout_achat_ligne', $coutLigne);
+                    $coutAchat += $coutLigne;
+                } elseif ($d->produit) {
+                    // Ne jamais exposer le prix d'achat aux utilisateurs non-administrateurs.
+                    $d->produit->makeHidden('prix_achat');
+                }
             }
+
             $total = (float) $vente->montant_total;
-            // Montant réellement encaissé : pour un crédit, on retire le reste à payer.
             $estCredit = $vente->type_paiement === 'credit' || $vente->statut === 'credit';
             $montantAcquis = $estCredit
                 ? max(0, round($total - max(0, (float) ($vente->montant_restant ?? 0)), 2))
                 : round($total, 2);
 
             $vente->setAttribute('articles_vendus_qte', round($articles, 3));
-            $vente->setAttribute('cout_achat_total', round($coutAchat, 2));
             $vente->setAttribute('montant_acquis', $montantAcquis);
-            $vente->setAttribute('benefice_net', round($total - $coutAchat, 2));
+
+            if ($canSeeProfit) {
+                $vente->setAttribute('cout_achat_total', round($coutAchat, 2));
+                $vente->setAttribute('benefice_net', round($total - $coutAchat, 2));
+            }
         }
 
-        return response()->json($ventes, 200);
+        return $ventes;
+    }
+
+    /**
+     * Agrège les KPIs d'une collection de ventes déjà enrichie.
+     */
+    public function summarizeHistorique($ventes, bool $canSeeProfit): array
+    {
+        $nombreVentes = 0;
+        $ventesComptant = 0;
+        $ventesCredit = 0;
+        $articlesVendus = 0.0;
+        $montantFacture = 0.0;
+        $montantAcquis = 0.0;
+        $coutAchat = 0.0;
+        $beneficeNet = 0.0;
+        $parMoyen = [];
+
+        foreach ($ventes as $v) {
+            $nombreVentes++;
+            $estCredit = $v->type_paiement === 'credit' || $v->statut === 'credit';
+            if ($estCredit) {
+                $ventesCredit++;
+            } else {
+                $ventesComptant++;
+            }
+
+            $total = (float) $v->montant_total;
+            $acq = (float) ($v->montant_acquis ?? $total);
+            $articlesVendus += (float) ($v->articles_vendus_qte ?? $v->detailVentes->sum('quantite'));
+            $montantFacture += $total;
+            $montantAcquis += $acq;
+
+            $mode = trim((string) ($v->moyen_paiement ?: ($estCredit ? 'Crédit' : 'Espèces')));
+            $parMoyen[$mode] = ($parMoyen[$mode] ?? 0) + $acq;
+
+            if ($canSeeProfit) {
+                $cout = (float) ($v->cout_achat_total ?? 0);
+                $coutAchat += $cout;
+                $beneficeNet += (float) ($v->benefice_net ?? ($total - $cout));
+            }
+        }
+
+        $resteCredit = max(0, round($montantFacture - $montantAcquis, 2));
+        $tauxMarge = ($canSeeProfit && $montantFacture > 0)
+            ? round(($beneficeNet / $montantFacture) * 100, 1)
+            : 0.0;
+
+        return [
+            'nombre_ventes' => $nombreVentes,
+            'ventes_comptant' => $ventesComptant,
+            'ventes_credit' => $ventesCredit,
+            'articles_vendus' => round($articlesVendus, 3),
+            'montant_facture' => round($montantFacture, 2),
+            'montant_acquis' => round($montantAcquis, 2),
+            'reste_credit' => $resteCredit,
+            'cout_achat' => $canSeeProfit ? round($coutAchat, 2) : null,
+            'benefice_net' => $canSeeProfit ? round($beneficeNet, 2) : null,
+            'taux_marge' => $canSeeProfit ? $tauxMarge : null,
+            'par_moyen_paiement' => $parMoyen,
+        ];
     }
 
     public function getProformas()

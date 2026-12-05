@@ -23,7 +23,15 @@
         <div class="card card-pad">
             <div class="label">Licences en règle</div>
             <div class="text-3xl font-extrabold text-emerald-600">{{ $kpis['actives'] }}</div>
-            <div class="mt-1 text-xs text-slate-500">{{ $kpis['bientot'] }} à renouveler bientôt</div>
+            <div class="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                <span>{{ $kpis['bientot'] }} à renouveler</span>
+                @if (($kpis['critiques_j3'] ?? 0) > 0)
+                    <span class="badge tone-rose">{{ $kpis['critiques_j3'] }} J-3</span>
+                @endif
+                @if (($kpis['alertes_j7'] ?? 0) > 0)
+                    <span class="badge tone-amber">{{ $kpis['alertes_j7'] }} J-7</span>
+                @endif
+            </div>
         </div>
         <div class="card card-pad">
             <div class="label">Expirées / suspendues</div>
@@ -42,8 +50,13 @@
     <div class="grid gap-6 lg:grid-cols-5">
         {{-- À traiter --}}
         <section class="card lg:col-span-3" aria-labelledby="todo-title">
-            <div class="flex items-center justify-between border-b border-slate-100 px-4 py-3 sm:px-5">
-                <h2 id="todo-title" class="text-sm font-extrabold">À traiter en priorité</h2>
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 sm:px-5">
+                <div class="flex items-center gap-2">
+                    <h2 id="todo-title" class="text-sm font-extrabold">À traiter en priorité</h2>
+                    @if (($kpis['critiques_j3'] ?? 0) > 0)
+                        <span class="badge tone-rose">{{ $kpis['critiques_j3'] }} critique(s) &le; 3j</span>
+                    @endif
+                </div>
                 <a href="{{ route('admin.licences.index') }}" class="text-xs font-bold text-brand-600">Toutes les licences →</a>
             </div>
             @forelse ($aSurveiller as $b)
@@ -86,6 +99,69 @@
             </ul>
         </section>
     </div>
+
+    {{-- Santé Serveur, Disque VPS & Sauvegardes --}}
+    <section class="card overflow-hidden" aria-labelledby="health-title">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 sm:px-5">
+            <h2 id="health-title" class="text-sm font-extrabold">Santé Serveur &amp; Sauvegardes hors-site</h2>
+            <a href="{{ route('admin.backups.index') }}" class="text-xs font-bold text-brand-600">Gérer les sauvegardes &amp; Drive →</a>
+        </div>
+        <div class="grid gap-4 p-4 sm:grid-cols-2 sm:p-5 lg:grid-cols-4">
+            <div class="rounded-xl border border-slate-200 p-3.5 space-y-2">
+                <div class="flex items-center justify-between">
+                    <span class="label !mb-0">Disque VPS</span>
+                    <span class="badge {{ $systemHealth['disk_used_pct'] >= 80 ? 'tone-rose' : ($systemHealth['disk_used_pct'] >= 65 ? 'tone-amber' : 'tone-emerald') }}">
+                        {{ $systemHealth['disk_used_pct'] }} %
+                    </span>
+                </div>
+                <div class="text-lg font-extrabold font-mono">{{ $systemHealth['disk_free_gb'] }} Go libres</div>
+                <div class="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
+                    <div class="h-full rounded-full {{ $systemHealth['disk_used_pct'] >= 80 ? 'bg-rose-500' : 'bg-emerald-500' }}"
+                        style="width: {{ min(100, $systemHealth['disk_used_pct']) }}%"></div>
+                </div>
+                <div class="text-[11px] text-slate-500">{{ $systemHealth['disk_used_gb'] }} / {{ $systemHealth['disk_total_gb'] }} Go utilisés</div>
+            </div>
+
+            <div class="rounded-xl border border-slate-200 p-3.5 space-y-1.5">
+                <div class="flex items-center justify-between">
+                    <span class="label !mb-0">Archive locale (.sql.gz)</span>
+                    <span class="badge {{ $systemHealth['backup_fresh'] ? 'tone-emerald' : 'tone-amber' }}">
+                        {{ $systemHealth['backup_fresh'] ? 'À jour' : 'À vérifier' }}
+                    </span>
+                </div>
+                <div class="text-lg font-extrabold font-mono">{{ $systemHealth['backups_mb'] }} Mo</div>
+                <div class="text-[11px] text-slate-500">
+                    Dernière : {{ $systemHealth['last_backup_formatted'] ?? 'Aucune' }}
+                </div>
+            </div>
+
+            <div class="rounded-xl border border-slate-200 p-3.5 space-y-1.5">
+                <div class="flex items-center justify-between">
+                    <span class="label !mb-0">Google Drive</span>
+                    <span class="badge {{ $systemHealth['drive_connected'] ? ($systemHealth['drive_last_status'] === 'error' ? 'tone-rose' : 'tone-emerald') : 'tone-slate' }}">
+                        {{ $systemHealth['drive_connected'] ? ($systemHealth['drive_last_status'] === 'error' ? 'Erreur' : 'Connecté') : 'Inactif' }}
+                    </span>
+                </div>
+                <div class="truncate text-sm font-bold text-slate-800">{{ $systemHealth['drive_email'] ?? 'Non connecté' }}</div>
+                <div class="text-[11px] text-slate-500 truncate">
+                    {{ $systemHealth['drive_last_sync'] ? 'Synchro : ' . $systemHealth['drive_last_sync'] : 'Configurer dans Sauvegardes' }}
+                </div>
+            </div>
+
+            <div class="rounded-xl border border-slate-200 p-3.5 space-y-1.5">
+                <div class="flex items-center justify-between">
+                    <span class="label !mb-0">Erreurs API (aujourd'hui)</span>
+                    <span class="badge {{ $systemHealth['errors_today'] > 0 ? 'tone-amber' : 'tone-emerald' }}">
+                        {{ $systemHealth['errors_today'] === 0 ? 'RAS' : $systemHealth['errors_today'] . ' alerte(s)' }}
+                    </span>
+                </div>
+                <div class="text-lg font-extrabold font-mono {{ $systemHealth['errors_today'] > 0 ? 'text-amber-700' : 'text-emerald-700' }}">
+                    {{ $systemHealth['errors_today'] }}
+                </div>
+                <div class="text-[11px] text-slate-500">Journalisation Laravel temps réel</div>
+            </div>
+        </div>
+    </section>
 
     {{-- Derniers réseaux --}}
     <section class="card" aria-labelledby="last-title">

@@ -63,6 +63,13 @@ Route::middleware(['auth', 'superadmin'])->prefix('admin')->group(function () {
     Route::get('/backups/dump-boutique/{boutique}', [SuperAdminController::class, 'dumpBoutique'])->name('admin.backups.dump-boutique');
     Route::get('/backups/download', [SuperAdminController::class, 'downloadBackupFile'])->name('admin.backups.download');
     Route::delete('/backups/delete', [SuperAdminController::class, 'deleteBackupFile'])->name('admin.backups.delete');
+
+    // Synchronisation Google Drive (.sql.gz)
+    Route::post('/backups/google-drive/config', [SuperAdminController::class, 'googleDriveSaveConfig'])->name('admin.backups.gdrive.config');
+    Route::get('/backups/google-drive/connect', [SuperAdminController::class, 'googleDriveConnect'])->name('admin.backups.gdrive.connect');
+    Route::get('/backups/google-drive/callback', [SuperAdminController::class, 'googleDriveCallback'])->name('admin.backups.gdrive.callback');
+    Route::post('/backups/google-drive/sync-now', [SuperAdminController::class, 'googleDriveSyncNow'])->name('admin.backups.gdrive.sync');
+    Route::post('/backups/google-drive/disconnect', [SuperAdminController::class, 'googleDriveDisconnect'])->name('admin.backups.gdrive.disconnect');
 });
 
 Route::get('/', function () {
