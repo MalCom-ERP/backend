@@ -28,6 +28,9 @@ class BackupAccountsCommand extends Command
         @ini_set('memory_limit', '512M');
         @set_time_limit(600);
 
+        // Permet au groupe partagé www-data (web + cron) d'écrire/supprimer les archives sans blocage.
+        $oldUmask = umask(0002);
+        try {
         $retentionDays = max(0, (int)$this->option('retention'));
         // Fichiers créés lors de cette exécution (jamais supprimés par la rotation).
         $freshFiles = [];
@@ -40,6 +43,9 @@ class BackupAccountsCommand extends Command
 
         File::ensureDirectoryExists($globalDir);
         File::ensureDirectoryExists($accountsDir);
+        @chmod($baseDir, 0775);
+        @chmod($globalDir, 0775);
+        @chmod($accountsDir, 0775);
 
         $this->info("🚀 Démarrage de la sauvegarde automatique MalCom ({$timestamp})...");
 
@@ -50,6 +56,7 @@ class BackupAccountsCommand extends Command
         if ($outGlobal) {
             $backupController->writeFullDatabaseSqlDump($outGlobal);
             fclose($outGlobal);
+            @chmod($globalFile, 0664);
             if (is_file($globalFile) && filesize($globalFile) > 0) {
                 $freshFiles[] = realpath($globalFile);
                 $globalOk = true;
@@ -75,6 +82,7 @@ class BackupAccountsCommand extends Command
             $slug = Str::slug($user->name ?: 'compte-' . $user->id);
             $accountFolder = "{$accountsDir}/account_{$user->id}_{$slug}";
             File::ensureDirectoryExists($accountFolder);
+            @chmod($accountFolder, 0775);
 
             $filePath = "{$accountFolder}/backup_compte_{$user->id}_{$slug}_{$timestamp}.sql.gz";
             $outAccount = fopen("compress.zlib://{$filePath}", 'wb');
@@ -86,6 +94,7 @@ class BackupAccountsCommand extends Command
                     $user->id
                 );
                 fclose($outAccount);
+                @chmod($filePath, 0664);
                 if (is_file($filePath) && filesize($filePath) > 0) {
                     $freshFiles[] = realpath($filePath);
                     $accountGzPaths[] = [
@@ -155,9 +164,13 @@ class BackupAccountsCommand extends Command
             'pruned_files' => $deletedCount,
             'google_drive' => $driveMeta,
         ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+        @chmod("{$baseDir}/last_backup.json", 0664);
 
         $this->info("🎉 Sauvegarde terminée avec succès ({$accountCount} compte(s) principal(aux), {$deletedCount} ancien(s) fichier(s) purgé(s)).");
         return self::SUCCESS;
+        } finally {
+            umask($oldUmask);
+        }
     }
 }
 

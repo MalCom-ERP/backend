@@ -61,7 +61,7 @@ class GoogleDriveBackupService
 
         $merged = array_merge($this->getConfig(), $partial);
         File::put($path, json_encode($merged, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
-        @chmod($path, 0600);
+        @chmod($path, 0660);
 
         return $merged;
     }
