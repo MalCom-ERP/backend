@@ -5,9 +5,9 @@
 <div class="space-y-6">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-            <h1 class="text-2xl font-extrabold tracking-tight sm:text-3xl">Réseau de boutiques</h1>
+            <h1 class="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">Réseau de boutiques</h1>
             <p class="mt-1 text-sm text-slate-500">
-                {{ $roots->count() }} boutique(s) principale(s) classée(s) par nature. Ouvrez une boutique pour gérer ses filiales, ses licences et son équipe.
+                <strong>{{ $roots->count() }} boutique(s) principale(s)</strong> classée(s) par nature. Ouvrez une boutique pour voir ses filiales ou connectez-vous directement en mode Supervision.
             </p>
         </div>
         <button type="button" class="btn btn-primary" data-open="create-network">
@@ -52,9 +52,9 @@
     {{-- Groupes par nature --}}
     @forelse ($parNature as $natureNom => $items)
         <section class="card overflow-hidden" aria-labelledby="nat-{{ \Illuminate\Support\Str::slug($natureNom) }}">
-            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3 sm:px-5">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/70 px-4 py-3 sm:px-5">
                 <div class="flex items-center gap-2.5">
-                    <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-100 text-brand-700">
+                    <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand-600 border border-brand-200/70">
                         <i class="bi bi-shop-window"></i>
                     </span>
                     <h2 id="nat-{{ \Illuminate\Support\Str::slug($natureNom) }}" class="text-sm font-extrabold text-slate-900">{{ $natureNom }}</h2>
@@ -70,7 +70,7 @@
                             <th>Admin principal</th>
                             <th>Filiales</th>
                             <th>Licence</th>
-                            <th class="text-right">Actions</th>
+                            <th class="text-right">Actions &amp; Supervision</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -106,8 +106,14 @@
                                 </td>
                                 <td class="cell-actions">
                                     <div class="flex flex-wrap items-center justify-end gap-1.5">
+                                        <form method="POST" action="{{ route('admin.boutiques.superviser', $b) }}" target="_blank">
+                                            @csrf
+                                            <button type="submit" class="btn btn-supervise btn-sm" title="Ouvrir l'application MalCom dans cette boutique">
+                                                <i class="bi bi-eye-fill text-indigo-300"></i> Superviser
+                                            </button>
+                                        </form>
                                         <a href="{{ route('admin.boutiques.show', $b) }}" class="btn btn-primary btn-sm">
-                                            <i class="bi bi-box-arrow-in-right"></i> Gérer
+                                            <i class="bi bi-diagram-3"></i> Gérer
                                         </a>
                                         <button type="button" class="btn btn-success btn-sm" data-open="prolong-dialog"
                                             data-action="{{ route('admin.boutiques.prolonger-licence', $b) }}" data-fill-nom="{{ $b->nom }}" title="Prolonger la licence">

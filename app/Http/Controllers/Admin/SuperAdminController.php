@@ -10,9 +10,12 @@ use App\Models\User;
 use App\Services\GoogleDriveBackupService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /**
@@ -1031,6 +1034,181 @@ class SuperAdminController extends Controller
         }
 
         return back()->withErrors(['error' => 'Fichier introuvable.']);
+    }
+
+    /* ------------------------------------------------------------------ */
+    /*  Supervision support (connexion 1-clic dans une boutique client)   */
+    /* ------------------------------------------------------------------ */
+
+    public function superviserBoutique(Request $request, Boutique $boutique)
+    {
+        $boutique->loadMissing(['nature', 'creator', 'parent']);
+        $root = $boutique->getRootBoutique();
+        $root->loadMissing('creator');
+        $groupIds = $root->getGroupBoutiqueIds();
+
+        $targetUser = null;
+        if ($request->filled('user_id')) {
+            $candidate = User::find($request->integer('user_id'));
+            if ($candidate && !$candidate->isSuperAdmin() &&
+                (in_array((int) $candidate->boutique_id, $groupIds, true) || (int) $root->user_id === (int) $candidate->id)) {
+                $targetUser = $candidate;
+            }
+        }
+
+        if (!$targetUser) {
+            $owner = $root->creator;
+            if ($owner && !$owner->isSuperAdmin()) {
+                $targetUser = $owner;
+            } else {
+                $targetUser = User::whereIn('boutique_id', array_unique(array_merge([$boutique->id], $groupIds)))
+                    ->orderByRaw("CASE role WHEN 'admin' THEN 0 WHEN 'admin1' THEN 1 WHEN 'gestionnaire' THEN 2 WHEN 'comptable' THEN 3 ELSE 4 END")
+                    ->orderByDesc('is_active')
+                    ->get()
+                    ->first(fn (User $u) => !$u->isSuperAdmin());
+            }
+        }
+
+        if (!$targetUser) {
+            return back()->withErrors([
+                'error' => "Aucun compte utilisateur exploitable n'est rattaché à « {$boutique->nom} ». Créez d'abord un utilisateur sur cette boutique.",
+            ]);
+        }
+
+        $expiresAt = Carbon::now()->addHours(2);
+        $tokenObj = $targetUser->createToken('supervision_support', ['supervision'], $expiresAt);
+        $ticket = Str::random(48);
+
+        Cache::put('supervision_ticket:' . $ticket, [
+            'access_token' => $tokenObj->plainTextToken,
+            'expires_at_ms' => $expiresAt->getTimestamp() * 1000,
+            'boutique_id' => $boutique->id,
+            'boutique_nom' => $boutique->nom,
+            'nature_slug' => $boutique->nature?->slug ?: 'default',
+            'is_filiale' => $boutique->isFiliale(),
+            'root_nom' => $root->nom,
+            'licence_state' => $boutique->licenceState(),
+            'user' => [
+                'id' => $targetUser->id,
+                'name' => $targetUser->name,
+                'email' => $targetUser->email,
+                'role' => $targetUser->role,
+                'permissions' => $targetUser->getEffectivePermissions(),
+            ],
+            'superadmin_name' => Auth::user()?->name ?: 'SuperAdmin',
+            'return_url' => route('admin.boutiques.show', $boutique),
+        ], Carbon::now()->addSeconds(90));
+
+        Log::info('[SuperAdmin Supervision] Ouverture session support', [
+            'superadmin_id' => Auth::id(),
+            'boutique_id' => $boutique->id,
+            'boutique_nom' => $boutique->nom,
+            'simulated_user_id' => $targetUser->id,
+            'simulated_role' => $targetUser->role,
+        ]);
+
+        $isLocalHost = in_array($request->getHost(), ['localhost', '127.0.0.1'], true);
+        $frontUrl = $isLocalHost
+            ? 'http://localhost:4200'
+            : rtrim((string) config('app.frontend_url', 'https://app.malcom-lgc.com'), '/');
+
+        return redirect()->away("{$frontUrl}/#/supervision-handshake?ticket={$ticket}");
+    }
+
+    /* ------------------------------------------------------------------ */
+    /*  Diagnostic système & Journal d'erreurs Laravel                     */
+    /* ------------------------------------------------------------------ */
+
+    public function diagnosticsIndex(Request $request)
+    {
+        $levelFilter = strtoupper(trim((string) $request->query('level', '')));
+        $search = trim((string) $request->query('q', ''));
+        $logPath = storage_path('logs/laravel.log');
+
+        $logSizeMb = File::isFile($logPath) ? round(File::size($logPath) / 1048576, 2) : 0.0;
+        $entries = [];
+        $errorsToday = 0;
+
+        if (File::isFile($logPath) && File::size($logPath) > 0) {
+            $size = File::size($logPath);
+            $fh = @fopen($logPath, 'rb');
+            $raw = '';
+            if ($fh) {
+                $readBytes = min($size, 524288);
+                fseek($fh, -$readBytes, SEEK_END);
+                $raw = fread($fh, $readBytes) ?: '';
+                fclose($fh);
+            }
+
+            $today = Carbon::now()->format('Y-m-d');
+            $errorsToday = preg_match_all('/\[' . preg_quote($today, '/') . '[^\]]*\]\s+\w+\.ERROR:/', $raw) ?: 0;
+
+            $parts = preg_split('/^(?=\[\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\]\s+\w+\.[A-Z]+:)/m', $raw, -1, PREG_SPLIT_NO_EMPTY);
+            foreach (array_reverse($parts) as $block) {
+                if (!preg_match('/^\[(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})\]\s+\w+\.([A-Z]+):\s*(.*)$/s', trim($block), $m)) {
+                    continue;
+                }
+                $level = strtoupper($m[2]);
+                $body = trim($m[3]);
+                $lines = preg_split("/\r\n|\r|\n/", $body, 2);
+                $headline = $lines[0] ?? $body;
+                $trace = trim($lines[1] ?? '');
+
+                if ($levelFilter !== '' && $level !== $levelFilter) {
+                    continue;
+                }
+                if ($search !== '' && stripos($block, $search) === false) {
+                    continue;
+                }
+
+                $entries[] = [
+                    'timestamp' => $m[1],
+                    'level' => $level,
+                    'headline' => Str::limit($headline, 240),
+                    'full' => $headline,
+                    'trace' => Str::limit($trace, 4000),
+                ];
+
+                if (count($entries) >= 60) {
+                    break;
+                }
+            }
+        }
+
+        $systemHealth = $this->collectSystemHealth();
+        $rootsParNature = Boutique::with('nature')
+            ->withCount(['filiales', 'users'])
+            ->whereNull('parent_id')
+            ->orderBy('nom')
+            ->get()
+            ->groupBy(fn (Boutique $b) => $b->nature?->name ?? self::SANS_NATURE);
+
+        return view('admin.diagnostics.index', compact(
+            'entries',
+            'logSizeMb',
+            'errorsToday',
+            'levelFilter',
+            'search',
+            'systemHealth',
+            'rootsParNature'
+        ));
+    }
+
+    public function diagnosticsClearCache()
+    {
+        Artisan::call('optimize:clear');
+
+        return back()->with('success', 'Caches applicatifs (vues, routes, configuration) vidés avec succès.');
+    }
+
+    public function diagnosticsClearLog()
+    {
+        $logPath = storage_path('logs/laravel.log');
+        if (File::isFile($logPath)) {
+            File::put($logPath, '');
+        }
+
+        return back()->with('success', 'Journal d\'erreurs laravel.log réinitialisé.');
     }
 
     private function resolveBackupPath(string $rel): ?string

@@ -32,6 +32,7 @@ Route::middleware(['auth', 'superadmin'])->prefix('admin')->group(function () {
     Route::get('/boutiques', [SuperAdminController::class, 'boutiquesIndex'])->name('admin.boutiques.index');
     Route::get('/boutiques/{boutique}', [SuperAdminController::class, 'boutiqueShow'])->name('admin.boutiques.show');
     Route::post('/boutiques', [SuperAdminController::class, 'boutiqueStore'])->name('admin.boutiques.store');
+    Route::post('/boutiques/{boutique}/superviser', [SuperAdminController::class, 'superviserBoutique'])->name('admin.boutiques.superviser');
     Route::post('/boutiques/{boutique}/filiales', [SuperAdminController::class, 'filialeStore'])->name('admin.boutiques.filiales.store');
     Route::post('/boutiques/{boutique}/toggle-status', [SuperAdminController::class, 'toggleBoutiqueStatus'])->name('admin.boutiques.toggle-status');
     Route::delete('/boutiques/{boutique}', [SuperAdminController::class, 'boutiqueDestroy'])->name('admin.boutiques.destroy');
@@ -70,6 +71,11 @@ Route::middleware(['auth', 'superadmin'])->prefix('admin')->group(function () {
     Route::get('/backups/google-drive/callback', [SuperAdminController::class, 'googleDriveCallback'])->name('admin.backups.gdrive.callback');
     Route::post('/backups/google-drive/sync-now', [SuperAdminController::class, 'googleDriveSyncNow'])->name('admin.backups.gdrive.sync');
     Route::post('/backups/google-drive/disconnect', [SuperAdminController::class, 'googleDriveDisconnect'])->name('admin.backups.gdrive.disconnect');
+
+    // Diagnostic système & journal d'erreurs Laravel
+    Route::get('/diagnostics', [SuperAdminController::class, 'diagnosticsIndex'])->name('admin.diagnostics.index');
+    Route::post('/diagnostics/clear-cache', [SuperAdminController::class, 'diagnosticsClearCache'])->name('admin.diagnostics.clear-cache');
+    Route::post('/diagnostics/clear-log', [SuperAdminController::class, 'diagnosticsClearLog'])->name('admin.diagnostics.clear-log');
 });
 
 Route::get('/', function () {

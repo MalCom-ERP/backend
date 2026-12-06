@@ -23,24 +23,28 @@ class UserStatusController extends Controller
             ], 401);
         }
 
+        $isSupervision = method_exists($user, 'tokenCan') && $user->tokenCan('supervision');
         $boutiqueActive = true;
 
-        // Check if user has a boutique and if it's active
-        if ($user->boutique_id) {
-            $boutique = Boutique::find($user->boutique_id);
-            if ($boutique) {
-                $root = $boutique->getRootBoutique();
-                $boutiqueActive = (bool) ($root->is_active && !$root->isLicenceExpired());
-            } else {
-                $boutiqueActive = false;
+        if (!$isSupervision) {
+            // Check if user has a boutique and if it's active
+            if ($user->boutique_id) {
+                $boutique = Boutique::find($user->boutique_id);
+                if ($boutique) {
+                    $root = $boutique->getRootBoutique();
+                    $boutiqueActive = (bool) ($root->is_active && !$root->isLicenceExpired());
+                } else {
+                    $boutiqueActive = false;
+                }
             }
         }
 
         return response()->json([
             'user_id' => $user->id,
-            'is_active' => $user->is_active,
+            'is_active' => $isSupervision ? true : $user->is_active,
             'boutique_id' => $user->boutique_id,
             'boutique_active' => $boutiqueActive,
+            'is_supervision' => $isSupervision,
             'role' => $user->role,
             'permissions' => $user->getEffectivePermissions(),
             'boutique_limit' => $user->boutique_limit,

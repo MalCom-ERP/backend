@@ -15,6 +15,43 @@
         </button>
     </div>
 
+    {{-- KPIs --}}
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div class="kpi-card">
+            <div class="flex items-start justify-between gap-3">
+                <div>
+                    <p class="label">Comptes principaux</p>
+                    <p class="mt-2 text-3xl font-extrabold text-slate-900">{{ $comptes->count() }}</p>
+                </div>
+                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700">
+                    <i class="bi bi-people-fill text-lg"></i>
+                </span>
+            </div>
+        </div>
+        <div class="kpi-card">
+            <div class="flex items-start justify-between gap-3">
+                <div>
+                    <p class="label">Comptes actifs</p>
+                    <p class="mt-2 text-3xl font-extrabold text-emerald-600">{{ $comptes->where('is_active', true)->count() }}</p>
+                </div>
+                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
+                    <i class="bi bi-check-circle-fill text-lg"></i>
+                </span>
+            </div>
+        </div>
+        <div class="kpi-card">
+            <div class="flex items-start justify-between gap-3">
+                <div>
+                    <p class="label">Boutiques principales</p>
+                    <p class="mt-2 text-3xl font-extrabold text-brand-700">{{ $comptes->sum(fn ($c) => $c->principales->count()) }}</p>
+                </div>
+                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-700">
+                    <i class="bi bi-shop text-lg"></i>
+                </span>
+            </div>
+        </div>
+    </div>
+
     {{-- Filtres --}}
     <form method="GET" action="{{ route('admin.admins.index') }}" class="card card-pad grid gap-3 sm:grid-cols-2 lg:grid-cols-12">
         <div class="lg:col-span-6">
@@ -72,14 +109,23 @@
                                     </div>
                                 </th>
                                 <td data-label="Boutique">
-                                    <div class="flex flex-col items-end gap-1 sm:items-start">
+                                    <div class="flex flex-col items-end gap-1.5 sm:items-start">
                                         @foreach ($c->principales as $p)
-                                            <a href="{{ route('admin.boutiques.show', $p) }}" class="text-xs font-bold text-brand-700 hover:underline">
-                                                {{ $p->nom }}
-                                                @if ($p->filiales_count > 0)
-                                                    <span class="text-slate-400">(+{{ $p->filiales_count }})</span>
-                                                @endif
-                                            </a>
+                                            <div class="flex flex-wrap items-center gap-2">
+                                                <a href="{{ route('admin.boutiques.show', $p) }}" class="text-xs font-bold text-brand-700 hover:underline">
+                                                    {{ $p->nom }}
+                                                    @if ($p->filiales_count > 0)
+                                                        <span class="text-slate-400">(+{{ $p->filiales_count }})</span>
+                                                    @endif
+                                                </a>
+                                                <form method="POST" action="{{ route('admin.boutiques.superviser', $p) }}" target="_blank" class="inline">
+                                                    @csrf
+                                                    <input type="hidden" name="user_id" value="{{ $c->id }}">
+                                                    <button type="submit" class="btn btn-supervise btn-sm !min-h-0 !px-2 !py-1 !text-[11px]" title="Superviser cette boutique en tant que {{ $c->name }}">
+                                                        <i class="bi bi-eye"></i> Superviser
+                                                    </button>
+                                                </form>
+                                            </div>
                                         @endforeach
                                     </div>
                                 </td>

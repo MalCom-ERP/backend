@@ -26,6 +26,11 @@ class CheckUserActiveStatus
 
         $user = Auth::user();
 
+        // En mode supervision support (jeton dédié), autoriser l'accès même si le compte ou la boutique est suspendu/expiré.
+        if (method_exists($user, 'tokenCan') && $user->tokenCan('supervision')) {
+            return $next($request);
+        }
+
         // Check if user is active
         if (!$user->is_active) {
             return response()->json([

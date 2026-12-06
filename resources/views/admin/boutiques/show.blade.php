@@ -3,8 +3,8 @@
 
 @section('content')
 <div class="space-y-6">
-    {{-- Fil d'Ariane + En-tête --}}
-    <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+    {{-- En-tête fiche réseau / établissement --}}
+    <div class="card card-pad flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div class="min-w-0 space-y-1.5">
             <div class="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-500">
                 <a href="{{ route('admin.boutiques.index') }}" class="hover:text-brand-600">Réseau de boutiques</a>
@@ -16,7 +16,7 @@
                 <span class="text-slate-800">{{ $boutique->nom }}</span>
             </div>
             <div class="flex flex-wrap items-center gap-2.5">
-                <h1 class="text-2xl font-extrabold tracking-tight sm:text-3xl">{{ $boutique->nom }}</h1>
+                <h1 class="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">{{ $boutique->nom }}</h1>
                 <span class="badge tone-indigo">{{ $boutique->nature?->name ?? 'Non classée' }}</span>
                 <span class="badge {{ $isFiliale ? 'tone-slate' : 'tone-violet' }}">{{ $isFiliale ? 'Filiale' : 'Boutique principale' }}</span>
                 @include('admin.partials.state-badge', ['state' => $state])
@@ -27,6 +27,12 @@
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
+            <form method="POST" action="{{ route('admin.boutiques.superviser', $boutique) }}" target="_blank">
+                @csrf
+                <button type="submit" class="btn btn-supervise">
+                    <i class="bi bi-shield-check text-indigo-300"></i> Superviser cette boutique
+                </button>
+            </form>
             @if (!$isFiliale)
                 <button type="button" class="btn btn-primary btn-sm" data-open="gen-key-dialog">
                     <i class="bi bi-key-fill"></i> Générer une clé
@@ -52,7 +58,7 @@
 
     {{-- Bandeau clé nouvellement générée --}}
     @if (session('success_cle'))
-        <div class="rounded-2xl bg-slate-950 p-5 text-white">
+        <div class="rounded-2xl bg-slate-950 p-5 text-white shadow-lg">
             <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div class="space-y-1">
                     <div class="text-xs font-bold uppercase tracking-wider text-emerald-400">Clé prête à transmettre</div>
@@ -72,16 +78,16 @@
     @endif
 
     {{-- Carte récap réseau / licence / quota (AUCUN chiffre de vente) --}}
-    <div class="grid gap-3 sm:grid-cols-3">
-        <div class="card card-pad">
+    <div class="grid gap-3.5 sm:grid-cols-3">
+        <div class="kpi-card">
             <div class="label">Admin principal</div>
-            <div class="text-base font-extrabold">{{ $owner?->name ?? '—' }}</div>
+            <div class="text-base font-extrabold text-slate-900">{{ $owner?->name ?? '—' }}</div>
             <div class="truncate text-xs text-slate-500">{{ $owner?->email ?? '' }}</div>
         </div>
-        <div class="card card-pad">
+        <div class="kpi-card">
             <div class="label">Abonnement {{ $isFiliale ? '(hérité du réseau)' : 'du réseau' }}</div>
             <div class="mt-1">@include('admin.partials.state-badge', ['state' => $state])</div>
-            <div class="mt-1 text-xs text-slate-500">
+            <div class="mt-1.5 text-xs text-slate-500">
                 @if ($state['key'] === 'illimitee')
                     Accès permanent
                 @elseif ($root->date_expiration_licence)
@@ -91,12 +97,12 @@
                 @endif
             </div>
         </div>
-        <div class="card card-pad">
+        <div class="kpi-card">
             <div class="label">Quota établissements</div>
             @if ($quota)
                 <div class="flex items-baseline justify-between">
-                    <span class="text-2xl font-extrabold">{{ $quota['used'] }} / {{ $quota['limit'] }}</span>
-                    <a href="{{ route('admin.admins.index') }}" class="text-xs font-bold text-brand-600">Modifier →</a>
+                    <span class="text-2xl font-extrabold font-mono">{{ $quota['used'] }} / {{ $quota['limit'] }}</span>
+                    <a href="{{ route('admin.admins.index') }}" class="text-xs font-bold text-brand-600 hover:underline">Modifier →</a>
                 </div>
                 <div class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
                     @php $pct = $quota['limit'] > 0 ? min(100, round(($quota['used'] / $quota['limit']) * 100)) : 100; @endphp
@@ -111,10 +117,10 @@
     {{-- SECTION 1 : Filiales (UNIQUEMENT visible dans la boutique principale) --}}
     @if (!$isFiliale)
         <section class="card overflow-hidden" aria-labelledby="filiales-title">
-            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3 sm:px-5">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/70 px-4 py-3 sm:px-5">
                 <div>
                     <h2 id="filiales-title" class="text-sm font-extrabold">Filiales rattachées ({{ $filiales->count() }})</h2>
-                    <p class="text-xs text-slate-500">Partagent automatiquement la licence et le statut de {{ $boutique->nom }}.</p>
+                    <p class="text-xs text-slate-500">Partagent la licence de {{ $boutique->nom }}. Vous pouvez superviser chaque filiale séparément.</p>
                 </div>
                 <button type="button" class="btn btn-primary btn-sm" data-open="create-filiale">
                     <i class="bi bi-plus-lg"></i> Ajouter une filiale
@@ -129,7 +135,7 @@
                                 <th>Filiale</th>
                                 <th>Utilisateurs</th>
                                 <th>Statut</th>
-                                <th class="text-right">Actions</th>
+                                <th class="text-right">Actions &amp; Supervision</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -145,6 +151,12 @@
                                     </td>
                                     <td class="cell-actions">
                                         <div class="flex items-center justify-end gap-1.5">
+                                            <form method="POST" action="{{ route('admin.boutiques.superviser', $f) }}" target="_blank">
+                                                @csrf
+                                                <button type="submit" class="btn btn-supervise btn-sm" title="Superviser cette filiale">
+                                                    <i class="bi bi-eye-fill text-indigo-300"></i> Superviser
+                                                </button>
+                                            </form>
                                             <a href="{{ route('admin.boutiques.show', $f) }}" class="btn btn-ghost btn-sm">Ouvrir</a>
                                             <form method="POST" action="{{ route('admin.boutiques.toggle-status', $f) }}">
                                                 @csrf
@@ -170,13 +182,13 @@
         </section>
     @endif
 
-    {{-- SECTION 2 : Utilisateurs de la boutique (ou du groupe) --}}
+    {{-- SECTION 2 : Utilisateurs de la boutique (ou du groupe) + simulation support --}}
     <section id="utilisateurs" class="card overflow-hidden" aria-labelledby="users-title">
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3 sm:px-5">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/70 px-4 py-3 sm:px-5">
             <div>
                 <h2 id="users-title" class="text-sm font-extrabold">Utilisateurs ({{ $users->count() }})</h2>
                 <p class="text-xs text-slate-500">
-                    {{ $isFiliale ? 'Membres affectés à cette filiale.' : 'Ensemble des comptes du réseau (boutique principale et filiales).' }}
+                    {{ $isFiliale ? 'Membres affectés à cette filiale.' : 'Ensemble des comptes du réseau. Cliquez sur « Simuler » pour voir exactement l\'interface de cet utilisateur.' }}
                 </p>
             </div>
             <button type="button" class="btn btn-primary btn-sm" data-open="create-user">
@@ -192,7 +204,7 @@
                         <th>Rôle</th>
                         @if (!$isFiliale)<th>Affectation</th>@endif
                         <th>Statut</th>
-                        <th class="text-right">Actions</th>
+                        <th class="text-right">Actions &amp; Diagnostic</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -216,6 +228,13 @@
                             <td class="cell-actions">
                                 @if (!$u->isSuperAdmin())
                                     <div class="flex flex-wrap items-center justify-end gap-1.5">
+                                        <form method="POST" action="{{ route('admin.boutiques.superviser', $u->boutique_id ?: $boutique->id) }}" target="_blank">
+                                            @csrf
+                                            <input type="hidden" name="user_id" value="{{ $u->id }}">
+                                            <button type="submit" class="btn btn-supervise btn-sm" title="Ouvrir l'app avec le compte et les droits de {{ $u->name }}">
+                                                <i class="bi bi-person-badge text-indigo-300"></i> Simuler
+                                            </button>
+                                        </form>
                                         <button type="button" class="btn btn-ghost btn-sm" data-open="pwd-dialog"
                                             data-action="{{ route('admin.users.update-password', $u) }}" data-fill-nom="{{ $u->name }}" title="Changer le mot de passe">
                                             <i class="bi bi-key"></i>
@@ -247,12 +266,12 @@
         </div>
     </section>
 
-    {{-- SECTION 3 : Historique des licences (sur la boutique principale) --}}
+    {{-- SECTION 3 : Historique des licences --}}
     @if (!$isFiliale)
         <section class="card overflow-hidden" aria-labelledby="lic-title">
-            <div class="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-3 sm:px-5">
+            <div class="flex items-center justify-between border-b border-slate-200/80 bg-slate-50/70 px-4 py-3 sm:px-5">
                 <h2 id="lic-title" class="text-sm font-extrabold">Clés &amp; licences du réseau ({{ $boutique->licences->count() }})</h2>
-                <a href="{{ route('admin.licences.index', ['boutique_id' => $boutique->id]) }}" class="text-xs font-bold text-brand-600">Vue globale →</a>
+                <a href="{{ route('admin.licences.index', ['boutique_id' => $boutique->id]) }}" class="text-xs font-bold text-brand-600 hover:underline">Vue globale →</a>
             </div>
             <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="lic-title">
                 <table class="rtable">
@@ -322,7 +341,6 @@
     </div>
 </div>
 
-{{-- Dialog : Ajouter une filiale --}}
 @if (!$isFiliale)
 <dialog id="create-filiale" class="modal" aria-labelledby="cf-title" closedby="any">
     <div class="modal-head">
@@ -346,7 +364,6 @@
     </form>
 </dialog>
 
-{{-- Dialog : Générer une clé pour cette boutique --}}
 <dialog id="gen-key-dialog" class="modal" aria-labelledby="gk-title" closedby="any">
     <div class="modal-head">
         <h1 id="gk-title" class="text-base font-extrabold">Générer une clé pour {{ $boutique->nom }}</h1>
@@ -382,7 +399,6 @@
 </dialog>
 @endif
 
-{{-- Dialog : Ajouter un utilisateur --}}
 <dialog id="create-user" class="modal" aria-labelledby="cu-title" closedby="any">
     <div class="modal-head">
         <h1 id="cu-title" class="text-base font-extrabold">Ajouter un utilisateur</h1>
@@ -423,7 +439,6 @@
     </form>
 </dialog>
 
-{{-- Dialog : Réinitialiser mot de passe --}}
 <dialog id="pwd-dialog" class="modal" aria-labelledby="pwd-title" closedby="any">
     <div class="modal-head">
         <div>

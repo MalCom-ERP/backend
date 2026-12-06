@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 
 class AuthController extends Controller
@@ -75,12 +76,53 @@ class AuthController extends Controller
         ], 201);
     }
 
-    public function logout()
+    public function logout(Request $request)
     {
-        /** @var \App\Models\User $user */
+        /** @var \App\Models\User|null $user */
         $user = Auth::user();
-        $user->tokens()->delete();
+        $token = $request->user()?->currentAccessToken();
+        if ($token) {
+            $token->delete();
+        } elseif ($user) {
+            $user->tokens()->delete();
+        }
         return response()->json(['message' => 'Déconnexion réussie'], 200);
+    }
+
+    /**
+     * Échange un ticket de supervision à usage unique émis par le SuperAdmin
+     * contre un jeton Sanctum scopé ['supervision'] et le contexte de la boutique cible.
+     */
+    public function exchangeSupervisionTicket(Request $request)
+    {
+        $validated = $request->validate([
+            'ticket' => 'required|string|max:120',
+        ]);
+
+        $payload = Cache::pull('supervision_ticket:' . trim($validated['ticket']));
+        if (!$payload || !is_array($payload)) {
+            return response()->json([
+                'error' => 'Ticket de supervision invalide ou expiré.',
+                'message' => 'Ticket de supervision invalide ou expiré. Relancez la supervision depuis la console SuperAdmin.',
+            ], 400);
+        }
+
+        return response()->json($payload, 200);
+    }
+
+    /**
+     * Révoque uniquement le jeton de supervision courant sans toucher aux sessions clients.
+     */
+    public function exitSupervision(Request $request)
+    {
+        $token = $request->user()?->currentAccessToken();
+        if ($token && $token->name === 'supervision_support') {
+            $token->delete();
+        } elseif ($token) {
+            $token->delete();
+        }
+
+        return response()->json(['message' => 'Session de supervision fermée.'], 200);
     }
 
     public function updateProfil(Request $request, $id)

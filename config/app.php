@@ -64,6 +64,7 @@ return [
     */
 
     'url' => env('APP_URL', 'http://localhost'),
+    'frontend_url' => env('FRONTEND_APP_URL', 'https://app.malcom-lgc.com'),
 
     /*
     |--------------------------------------------------------------------------

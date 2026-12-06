@@ -39,5 +39,20 @@ class AppServiceProvider extends ServiceProvider
                 // Ignorer si la base SQLite n'est pas encore initialisée
             }
         }
+        // Partage la liste des boutiques principales classées par nature pour le sélecteur rapide de supervision (⌘K).
+        \Illuminate\Support\Facades\View::composer('layouts.admin', function ($view) {
+            try {
+                $quickRoots = \App\Models\Boutique::with(['nature', 'creator'])
+                    ->whereNull('parent_id')
+                    ->orderBy('nom')
+                    ->get();
+                $quickParNature = $quickRoots->groupBy(fn ($b) => $b->nature?->name ?? 'Non classée');
+                $view->with('quickSuperviseParNature', $quickParNature);
+                $view->with('quickSuperviseTotal', $quickRoots->count());
+            } catch (\Throwable $e) {
+                $view->with('quickSuperviseParNature', collect());
+                $view->with('quickSuperviseTotal', 0);
+            }
+        });
     }
 }

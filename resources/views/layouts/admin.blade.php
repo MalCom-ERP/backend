@@ -10,7 +10,7 @@
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
 
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
@@ -34,91 +34,187 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
 
     <style>
-        body { font-family: 'Plus Jakarta Sans', sans-serif; -webkit-font-smoothing: antialiased; }
+        body {
+            font-family: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+            -webkit-font-smoothing: antialiased;
+            background: #f4f6fb;
+            color: #0f172a;
+        }
         .app-shell { height: 100vh; height: 100dvh; }
 
-        /* ---------- Composants communs ---------- */
-        .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 1rem; box-shadow: 0 1px 2px rgba(15,23,42,.04); }
+        /* ---------- Surfaces & Cards ---------- */
+        .card {
+            background: #ffffff;
+            border: 1px solid rgba(226, 232, 240, 0.9);
+            border-radius: 1rem;
+            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -16px rgba(15, 23, 42, 0.08);
+        }
         .card-pad { padding: 1rem; }
         @media (min-width: 640px) { .card-pad { padding: 1.25rem; } }
 
-        .btn { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.5rem;
-               padding: .5rem 1rem; border-radius: .75rem; font-weight: 700; font-size: .8125rem; line-height: 1;
-               cursor: pointer; transition: background-color .15s, transform .05s; border: 1px solid transparent; white-space: nowrap; }
+        .kpi-card {
+            background: #ffffff;
+            border: 1px solid rgba(226, 232, 240, 0.95);
+            border-radius: 1rem;
+            padding: 1.125rem 1.25rem;
+            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+            transition: border-color .15s ease, box-shadow .15s ease;
+        }
+        .kpi-card:hover {
+            border-color: #cbd5e1;
+            box-shadow: 0 8px 20px -12px rgba(15, 23, 42, 0.12);
+        }
+
+        /* ---------- Boutons ---------- */
+        .btn {
+            display: inline-flex; align-items: center; justify-content: center; gap: .45rem;
+            min-height: 2.5rem; padding: .5rem 1rem; border-radius: .75rem;
+            font-weight: 700; font-size: .8125rem; line-height: 1;
+            cursor: pointer; transition: all .15s ease;
+            border: 1px solid transparent; white-space: nowrap; text-decoration: none;
+        }
         .btn:active { transform: scale(.98); }
-        .btn-primary { background: #4f46e5; color: #fff; } .btn-primary:hover { background: #4338ca; }
-        .btn-success { background: #059669; color: #fff; } .btn-success:hover { background: #047857; }
-        .btn-ghost { background: #fff; color: #334155; border-color: #cbd5e1; } .btn-ghost:hover { background: #f1f5f9; }
-        .btn-danger { background: #e11d48; color: #fff; } .btn-danger:hover { background: #be123c; }
-        .btn-soft-danger { background: #fff1f2; color: #be123c; } .btn-soft-danger:hover { background: #ffe4e6; }
-        .btn-sm { min-height: 2.25rem; padding: .375rem .75rem; font-size: .75rem; }
+        .btn-primary { background: #4f46e5; color: #fff; box-shadow: 0 4px 12px -4px rgba(79, 70, 229, .45); }
+        .btn-primary:hover { background: #4338ca; }
+        .btn-supervise {
+            background: linear-gradient(135deg, #0f172a 0%, #312e81 100%);
+            color: #fff;
+            border-color: rgba(99, 102, 241, .35);
+            box-shadow: 0 4px 12px -4px rgba(15, 23, 42, .45);
+        }
+        .btn-supervise:hover {
+            background: linear-gradient(135deg, #1e293b 0%, #4338ca 100%);
+        }
+        .btn-success { background: #059669; color: #fff; }
+        .btn-success:hover { background: #047857; }
+        .btn-ghost { background: #fff; color: #334155; border-color: #cbd5e1; }
+        .btn-ghost:hover { background: #f8fafc; border-color: #94a3b8; }
+        .btn-danger { background: #e11d48; color: #fff; }
+        .btn-danger:hover { background: #be123c; }
+        .btn-soft-danger { background: #fff1f2; color: #be123c; border-color: #ffe4e6; }
+        .btn-soft-danger:hover { background: #ffe4e6; }
+        .btn-sm { min-height: 2.125rem; padding: .375rem .75rem; font-size: .75rem; border-radius: .625rem; }
 
-        .field { display: block; width: 100%; min-height: 2.75rem; padding: .5rem .875rem; border: 1px solid #cbd5e1;
-                 border-radius: .75rem; background: #fff; font-size: .875rem; font-weight: 600; color: #0f172a; }
-        .field:focus { outline: 2px solid #6366f1; outline-offset: 0; border-color: #6366f1; }
-        .label { display: block; margin-bottom: .375rem; font-size: .6875rem; font-weight: 800; letter-spacing: .08em;
-                 text-transform: uppercase; color: #64748b; }
+        /* ---------- Champs & Labels ---------- */
+        .field {
+            display: block; width: 100%; min-height: 2.625rem; padding: .5rem .875rem;
+            border: 1px solid #cbd5e1; border-radius: .75rem; background: #fff;
+            font-size: .875rem; font-weight: 600; color: #0f172a; transition: border-color .15s, box-shadow .15s;
+        }
+        .field:focus { outline: 0; border-color: #4f46e5; box-shadow: 0 0 0 3px rgba(99, 102, 241, .16); }
+        .label {
+            display: block; margin-bottom: .375rem; font-size: .6875rem;
+            font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #64748b;
+        }
 
-        .badge { display: inline-flex; align-items: center; gap: .3rem; padding: .2rem .625rem; border-radius: 999px;
-                 font-size: .6875rem; font-weight: 800; white-space: nowrap; }
-        .tone-emerald { background: #d1fae5; color: #047857; } .tone-amber { background: #fef3c7; color: #b45309; }
-        .tone-rose { background: #ffe4e6; color: #be123c; } .tone-slate { background: #e2e8f0; color: #475569; }
-        .tone-violet { background: #ede9fe; color: #6d28d9; } .tone-indigo { background: #e0e7ff; color: #4338ca; }
+        /* ---------- Badges ---------- */
+        .badge {
+            display: inline-flex; align-items: center; gap: .3rem;
+            padding: .22rem .625rem; border-radius: 999px;
+            font-size: .6875rem; font-weight: 800; white-space: nowrap;
+        }
+        .tone-emerald { background: #d1fae5; color: #047857; }
+        .tone-amber { background: #fef3c7; color: #b45309; }
+        .tone-rose { background: #ffe4e6; color: #be123c; }
+        .tone-slate { background: #e2e8f0; color: #475569; }
+        .tone-violet { background: #ede9fe; color: #6d28d9; }
+        .tone-indigo { background: #e0e7ff; color: #4338ca; }
 
-        .nav-link { display: flex; align-items: center; gap: .75rem; padding: .75rem 1rem; border-radius: .75rem;
-                    font-weight: 700; font-size: .875rem; color: #94a3b8; min-height: 2.75rem; }
-        .nav-link:hover { background: rgba(255,255,255,.07); color: #fff; }
-        .nav-link.active { background: #4f46e5; color: #fff; }
+        /* ---------- Sidebar ---------- */
+        .nav-section {
+            padding: .75rem .75rem .25rem;
+            font-size: .625rem; font-weight: 800; letter-spacing: .12em;
+            text-transform: uppercase; color: #64748b;
+        }
+        .nav-link {
+            display: flex; align-items: center; gap: .75rem;
+            padding: .65rem .875rem; border-radius: .75rem;
+            font-weight: 600; font-size: .84rem; color: #94a3b8;
+            min-height: 2.625rem; transition: background-color .15s, color .15s;
+        }
+        .nav-link:hover { background: rgba(255, 255, 255, .07); color: #f8fafc; }
+        .nav-link.active {
+            background: linear-gradient(90deg, #4f46e5 0%, #6366f1 100%);
+            color: #fff;
+            font-weight: 700;
+            box-shadow: 0 6px 16px -6px rgba(99, 102, 241, .65);
+        }
 
-        /* ---------- Tableau responsive (carte empilée sur petit conteneur) ---------- */
+        /* ---------- Tableau responsive (@container) ---------- */
         .table-wrapper { container-type: inline-size; overflow-x: auto; max-inline-size: 100%; }
         .rtable { width: 100%; border-collapse: collapse; text-align: left; }
-        .rtable thead th { padding: .75rem 1rem; font-size: .6875rem; font-weight: 800; text-transform: uppercase;
-                           letter-spacing: .08em; color: #64748b; background: #f8fafc; border-bottom: 1px solid #e2e8f0; white-space: nowrap; }
-        .rtable tbody td, .rtable tbody th { padding: .875rem 1rem; border-bottom: 1px solid #f1f5f9; font-size: .875rem; vertical-align: middle; }
+        .rtable thead th {
+            padding: .75rem 1.125rem; font-size: .6875rem; font-weight: 800; text-transform: uppercase;
+            letter-spacing: .08em; color: #64748b; background: #f8fafc; border-bottom: 1px solid #e2e8f0; white-space: nowrap;
+        }
+        .rtable tbody td, .rtable tbody th {
+            padding: .875rem 1.125rem; border-bottom: 1px solid #f1f5f9; font-size: .875rem; vertical-align: middle;
+        }
+        .rtable tbody tr:hover > * { background: #fafbff; }
         .rtable tbody th { font-weight: 700; text-align: left; color: #0f172a; }
         .rtable tbody tr:last-child > * { border-bottom: 0; }
         @container (width < 680px) {
             .rtable, .rtable thead, .rtable tbody, .rtable tr, .rtable th, .rtable td { display: block; }
             .rtable thead { display: none; }
-            .rtable tbody tr { margin: .75rem; border: 1px solid #e2e8f0; border-radius: .875rem; overflow: hidden; background: #fff; }
+            .rtable tbody tr {
+                margin: .75rem; border: 1px solid #e2e8f0; border-radius: .875rem;
+                overflow: hidden; background: #fff;
+            }
             .rtable tbody th { background: #f8fafc; border-bottom: 1px solid #e2e8f0; }
-            .rtable tbody td { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .625rem 1rem; }
-            .rtable tbody td[data-label]::before { content: attr(data-label); font-size: .6875rem; font-weight: 800;
-                text-transform: uppercase; letter-spacing: .06em; color: #94a3b8; flex-shrink: 0; }
+            .rtable tbody td {
+                display: flex; align-items: center; justify-content: space-between;
+                gap: 1rem; padding: .625rem 1rem;
+            }
+            .rtable tbody td[data-label]::before {
+                content: attr(data-label); font-size: .6875rem; font-weight: 800;
+                text-transform: uppercase; letter-spacing: .06em; color: #94a3b8; flex-shrink: 0;
+            }
             .rtable tbody td.cell-actions { justify-content: flex-end; flex-wrap: wrap; }
         }
 
         /* ---------- Dialogues natifs ---------- */
-        dialog.modal { border: 0; border-radius: 1.25rem; padding: 0; width: min(32rem, calc(100vw - 1.5rem));
-                       max-height: calc(100dvh - 1.5rem); box-shadow: 0 25px 60px -12px rgba(15,23,42,.45); color: #0f172a; }
-        dialog.modal::backdrop { background: rgba(15,23,42,.6); backdrop-filter: blur(4px); overflow: hidden; overscroll-behavior: contain; }
+        dialog.modal {
+            border: 0; border-radius: 1.25rem; padding: 0;
+            width: min(34rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 1.5rem);
+            box-shadow: 0 25px 60px -12px rgba(15, 23, 42, .45); color: #0f172a;
+        }
+        dialog.modal-lg { width: min(48rem, calc(100vw - 1.5rem)); }
+        dialog.modal::backdrop { background: rgba(15, 23, 42, .62); backdrop-filter: blur(4px); overflow: hidden; overscroll-behavior: contain; }
         dialog.modal:modal { overscroll-behavior: contain; }
         dialog.modal[open] { display: flex; flex-direction: column; }
-        .modal-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem 1.25rem; border-bottom: 1px solid #e2e8f0; }
+        .modal-head {
+            display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+            padding: 1rem 1.25rem; border-bottom: 1px solid #e2e8f0;
+        }
         .modal-body { padding: 1.25rem; overflow-y: auto; }
-        .modal-foot { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; padding: 1rem 1.25rem; border-top: 1px solid #e2e8f0; background: #f8fafc; }
+        .modal-foot {
+            display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .5rem;
+            padding: 1rem 1.25rem; border-top: 1px solid #e2e8f0; background: #f8fafc;
+        }
 
         .no-scrollbar::-webkit-scrollbar { display: none; }
         @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
     </style>
 </head>
 
-<body class="h-full bg-slate-50 text-slate-900">
+<body class="h-full">
     <div class="app-shell flex overflow-hidden">
         <!-- Fond du menu mobile -->
-        <div id="sidebar-backdrop" class="fixed inset-0 z-40 hidden bg-slate-950/60 lg:hidden" onclick="toggleSidebar(false)"></div>
+        <div id="sidebar-backdrop" class="fixed inset-0 z-40 hidden bg-slate-950/60 backdrop-blur-xs lg:hidden" onclick="toggleSidebar(false)"></div>
 
-        <!-- Menu latéral -->
+        <!-- Menu latéral exécutif -->
         <aside id="sidebar" aria-label="Navigation principale"
-            class="fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] -translate-x-full flex-col bg-slate-950 transition-transform duration-200 lg:static lg:translate-x-0">
-            <div class="flex items-center gap-3 border-b border-white/10 px-5 py-5">
-                <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-white p-2">
+            class="fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] -translate-x-full flex-col bg-slate-950 text-slate-200 transition-transform duration-200 lg:static lg:translate-x-0 border-r border-slate-900">
+            <div class="flex items-center gap-3 border-b border-white/10 px-5 py-4">
+                <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-white p-2 shadow-sm">
                     <img src="{{ asset('img/icone_droite.svg') }}" alt="" class="h-full w-full object-contain">
                 </div>
                 <div class="min-w-0">
-                    <div class="text-lg font-extrabold leading-none text-white">MalCom</div>
-                    <div class="mt-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">SuperAdmin</div>
+                    <div class="flex items-center gap-2">
+                        <span class="text-lg font-extrabold leading-none text-white">MalCom</span>
+                        <span class="rounded-md bg-brand-500/20 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-brand-300 border border-brand-500/30">Central</span>
+                    </div>
+                    <div class="mt-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">Console SuperAdmin</div>
                 </div>
                 <button type="button" onclick="toggleSidebar(false)" aria-label="Fermer le menu"
                     class="ml-auto flex h-9 w-9 items-center justify-center rounded-lg bg-white/10 text-slate-300 lg:hidden">
@@ -126,27 +222,46 @@
                 </button>
             </div>
 
-            <nav class="flex-1 space-y-1 overflow-y-auto px-3 py-4">
+            <div class="px-3 pt-3">
+                <button type="button" data-open="quick-supervise-dialog"
+                    class="flex w-full items-center justify-between gap-2 rounded-xl border border-indigo-400/30 bg-indigo-500/15 px-3 py-2.5 text-left text-xs font-bold text-indigo-100 hover:bg-indigo-500/25 transition-colors cursor-pointer">
+                    <span class="flex items-center gap-2 truncate">
+                        <i class="bi bi-shield-check text-indigo-300"></i>
+                        <span>Superviser une boutique</span>
+                    </span>
+                    <kbd class="rounded bg-slate-900/80 px-1.5 py-0.5 font-mono text-[10px] text-indigo-200 border border-white/10">⌘K</kbd>
+                </button>
+            </div>
+
+            <nav class="flex-1 space-y-0.5 overflow-y-auto px-3 py-2 no-scrollbar">
+                <div class="nav-section">Pilotage</div>
                 <a href="{{ route('admin.dashboard') }}" class="nav-link {{ request()->routeIs('admin.dashboard') ? 'active' : '' }}">
-                    <i class="bi bi-grid-1x2-fill text-lg"></i><span>Vue d'ensemble</span>
+                    <i class="bi bi-grid-1x2-fill text-base"></i><span>Vue d'ensemble</span>
                 </a>
                 <a href="{{ route('admin.boutiques.index') }}" class="nav-link {{ request()->routeIs('admin.boutiques.*') ? 'active' : '' }}">
-                    <i class="bi bi-diagram-3-fill text-lg"></i><span>Réseau de boutiques</span>
+                    <i class="bi bi-diagram-3-fill text-base"></i><span>Réseau de boutiques</span>
                 </a>
+
+                <div class="nav-section">Licences &amp; Accès</div>
                 <a href="{{ route('admin.licences.index') }}" class="nav-link {{ request()->routeIs('admin.licences.*') ? 'active' : '' }}">
-                    <i class="bi bi-key-fill text-lg"></i><span>Licences</span>
+                    <i class="bi bi-key-fill text-base"></i><span>Licences &amp; clés</span>
                 </a>
                 <a href="{{ route('admin.admins.index') }}" class="nav-link {{ request()->routeIs('admin.admins.*') ? 'active' : '' }}">
-                    <i class="bi bi-people-fill text-lg"></i><span>Comptes &amp; quotas</span>
+                    <i class="bi bi-people-fill text-base"></i><span>Comptes &amp; quotas</span>
                 </a>
+
+                <div class="nav-section">Infrastructure &amp; Support</div>
                 <a href="{{ route('admin.backups.index') }}" class="nav-link {{ request()->routeIs('admin.backups.*') ? 'active' : '' }}">
-                    <i class="bi bi-database-fill-down text-lg"></i><span>Sauvegardes</span>
+                    <i class="bi bi-cloud-check-fill text-base"></i><span>Sauvegardes &amp; Drive</span>
+                </a>
+                <a href="{{ route('admin.diagnostics.index') }}" class="nav-link {{ request()->routeIs('admin.diagnostics.*') ? 'active' : '' }}">
+                    <i class="bi bi-activity text-base"></i><span>Diagnostic &amp; erreurs</span>
                 </a>
             </nav>
 
-            <div class="border-t border-white/10 p-3">
-                <div class="mb-3 flex items-center gap-3 px-2">
-                    <div class="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-600 text-sm font-extrabold text-white">
+            <div class="border-t border-white/10 p-3 space-y-2.5 bg-slate-950/80">
+                <div class="flex items-center gap-3 px-2">
+                    <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-sm font-extrabold text-white shadow-sm">
                         {{ strtoupper(substr(auth()->user()->name ?? 'A', 0, 1)) }}
                     </div>
                     <div class="min-w-0">
@@ -156,7 +271,7 @@
                 </div>
                 <form method="POST" action="{{ route('logout') }}">
                     @csrf
-                    <button type="submit" class="btn w-full bg-rose-500/10 text-rose-300 hover:bg-rose-500 hover:text-white">
+                    <button type="submit" class="btn w-full bg-rose-500/10 text-rose-300 border-rose-500/20 hover:bg-rose-500 hover:text-white">
                         <i class="bi bi-box-arrow-right"></i> Déconnexion
                     </button>
                 </form>
@@ -165,24 +280,44 @@
 
         <!-- Zone principale -->
         <div class="flex min-w-0 flex-1 flex-col">
-            <header class="flex h-14 flex-shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-4 lg:hidden">
-                <button type="button" id="sidebar-open" onclick="toggleSidebar(true)" aria-label="Ouvrir le menu" aria-expanded="false" aria-controls="sidebar"
-                    class="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-700">
-                    <i class="bi bi-list text-2xl"></i>
-                </button>
-                <span class="truncate text-sm font-extrabold">@yield('title', 'Console')</span>
+            <!-- Topbar compacte -->
+            <header class="flex h-16 flex-shrink-0 items-center justify-between gap-3 border-b border-slate-200/90 bg-white/95 backdrop-blur px-4 sm:px-6 lg:px-8">
+                <div class="flex items-center gap-3 min-w-0">
+                    <button type="button" id="sidebar-open" onclick="toggleSidebar(true)" aria-label="Ouvrir le menu" aria-expanded="false" aria-controls="sidebar"
+                        class="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-700 lg:hidden cursor-pointer">
+                        <i class="bi bi-list text-2xl"></i>
+                    </button>
+                    <div class="flex items-center gap-2 text-xs font-bold text-slate-400 truncate">
+                        <span class="hidden sm:inline">SuperAdmin</span>
+                        <i class="bi bi-chevron-right text-[10px] hidden sm:inline"></i>
+                        <span class="truncate text-sm font-extrabold text-slate-900">@yield('title', 'Console')</span>
+                    </div>
+                </div>
+
+                <div class="flex items-center gap-2">
+                    <button type="button" data-open="quick-supervise-dialog"
+                        class="hidden sm:inline-flex btn btn-supervise btn-sm">
+                        <i class="bi bi-eye-fill text-indigo-300"></i>
+                        <span>Connexion Support</span>
+                        <kbd class="ml-1 rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-indigo-200">⌘K</kbd>
+                    </button>
+                    <a href="{{ route('admin.diagnostics.index') }}" class="btn btn-ghost btn-sm" title="Diagnostic & erreurs serveur">
+                        <i class="bi bi-terminal"></i>
+                        <span class="hidden md:inline">Logs</span>
+                    </a>
+                </div>
             </header>
 
-            <main class="flex-1 overflow-y-auto px-4 py-5 sm:px-6 lg:px-8 lg:py-8">
-                <div class="mx-auto w-full max-w-6xl">
+            <main class="flex-1 overflow-y-auto px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
+                <div class="mx-auto w-full max-w-7xl">
                     @if (session('success'))
-                        <div role="status" class="mb-5 flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-semibold text-emerald-800">
+                        <div role="status" class="mb-5 flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-semibold text-emerald-900 shadow-xs">
                             <i class="bi bi-check-circle-fill mt-0.5 text-emerald-600"></i><span>{{ session('success') }}</span>
                         </div>
                     @endif
 
                     @if (isset($errors) && $errors->any())
-                        <div role="alert" class="mb-5 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm font-semibold text-rose-800">
+                        <div role="alert" class="mb-5 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm font-semibold text-rose-900 shadow-xs">
                             <div class="mb-1 flex items-center gap-2"><i class="bi bi-exclamation-triangle-fill text-rose-600"></i> Action impossible</div>
                             <ul class="list-inside list-disc space-y-0.5 text-xs">
                                 @foreach ($errors->all() as $error)
@@ -197,6 +332,66 @@
             </main>
         </div>
     </div>
+
+    <!-- Modal palette rapide de Supervision (boutiques principales classées par nature) -->
+    <dialog id="quick-supervise-dialog" class="modal modal-lg" aria-labelledby="qs-title" closedby="any">
+        <div class="modal-head">
+            <div class="flex items-center gap-3 min-w-0">
+                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-indigo-300">
+                    <i class="bi bi-shield-check text-lg"></i>
+                </span>
+                <div>
+                    <h1 id="qs-title" class="text-base font-extrabold">Supervision directe d'une boutique</h1>
+                    <p class="text-xs text-slate-500">Connectez-vous en 1 clic dans n'importe quelle boutique pour diagnostiquer l'interface client.</p>
+                </div>
+            </div>
+            <form method="dialog"><button class="btn btn-ghost btn-sm" value="cancel" aria-label="Fermer"><i class="bi bi-x-lg"></i></button></form>
+        </div>
+        <div class="border-b border-slate-200 bg-slate-50 px-5 py-3">
+            <div class="relative">
+                <i class="bi bi-search absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"></i>
+                <input id="qs-search" type="search" autofocus oninput="filterQuickSupervise(this.value)"
+                    placeholder="Rechercher une boutique ou nature ({{ $quickSuperviseTotal ?? 0 }} réseaux)..."
+                    class="field !pl-10">
+            </div>
+        </div>
+        <div class="modal-body space-y-4 max-h-[60vh]">
+            @forelse ($quickSuperviseParNature ?? [] as $natNom => $qsList)
+                <div class="qs-group space-y-2" data-nature="{{ strtolower($natNom) }}">
+                    <div class="flex items-center justify-between px-1">
+                        <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">{{ $natNom }}</span>
+                        <span class="badge tone-indigo">{{ $qsList->count() }}</span>
+                    </div>
+                    <div class="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white overflow-hidden">
+                        @foreach ($qsList as $qb)
+                            <div class="qs-row flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 hover:bg-slate-50"
+                                data-search="{{ strtolower($qb->nom . ' ' . $natNom . ' ' . ($qb->creator?->name ?? '')) }}">
+                                <div class="min-w-0 flex-1">
+                                    <div class="truncate text-sm font-bold text-slate-900">{{ $qb->nom }}</div>
+                                    <div class="truncate text-[11px] text-slate-500">{{ $qb->creator?->name ?? 'Sans admin' }}</div>
+                                </div>
+                                <div class="flex items-center gap-1.5">
+                                    <a href="{{ route('admin.boutiques.show', $qb) }}" class="btn btn-ghost btn-sm">Fiche</a>
+                                    <form method="POST" action="{{ route('admin.boutiques.superviser', $qb) }}" target="_blank">
+                                        @csrf
+                                        <button type="submit" class="btn btn-supervise btn-sm">
+                                            <i class="bi bi-box-arrow-up-right"></i> Superviser
+                                        </button>
+                                    </form>
+                                </div>
+                            </div>
+                        @endforeach
+                    </div>
+                </div>
+            @empty
+                <div class="py-8 text-center text-sm text-slate-500">Aucune boutique disponible.</div>
+            @endforelse
+        </div>
+        <div class="modal-foot justify-between">
+            <span class="text-[11px] font-semibold text-slate-500">Raccourci : <kbd class="rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono">⌘K</kbd> ou <kbd class="rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono">Ctrl+K</kbd></span>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="this.closest('dialog').close()">Fermer</button>
+        </div>
+    </dialog>
 
     <!-- Confirmation générique (dialog natif) -->
     <dialog id="confirm-dialog" class="modal" aria-labelledby="confirm-title" closedby="any">
@@ -221,7 +416,30 @@
             backdrop.classList.toggle('hidden', !open);
             if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
         }
-        document.addEventListener('keydown', e => { if (e.key === 'Escape') toggleSidebar(false); });
+        document.addEventListener('keydown', e => {
+            if (e.key === 'Escape') toggleSidebar(false);
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+                e.preventDefault();
+                const dlg = document.getElementById('quick-supervise-dialog');
+                if (dlg) {
+                    if (dlg.open) dlg.close(); else { dlg.showModal(); document.getElementById('qs-search')?.focus(); }
+                }
+            }
+        });
+
+        /* Filtre palette supervision */
+        function filterQuickSupervise(query) {
+            const q = (query || '').trim().toLowerCase();
+            document.querySelectorAll('#quick-supervise-dialog .qs-group').forEach(group => {
+                let anyVisible = false;
+                group.querySelectorAll('.qs-row').forEach(row => {
+                    const match = !q || (row.dataset.search || '').includes(q);
+                    row.classList.toggle('hidden', !match);
+                    if (match) anyVisible = true;
+                });
+                group.classList.toggle('hidden', !anyVisible);
+            });
+        }
 
         /* Dialogues natifs : ouverture via data-open="id" */
         document.addEventListener('click', e => {
@@ -229,7 +447,6 @@
             if (opener) {
                 const dlg = document.getElementById(opener.dataset.open);
                 if (dlg) {
-                    // Pré-remplissage éventuel : data-fill-xxx -> input[name=xxx] / [data-fill=xxx]
                     for (const [k, v] of Object.entries(opener.dataset)) {
                         if (k.startsWith('fill')) {
                             const key = k.slice(4).replace(/^./, c => c.toLowerCase());
@@ -240,6 +457,8 @@
                     }
                     if (opener.dataset.action) { const f = dlg.querySelector('form[data-dynamic-action]'); if (f) f.action = opener.dataset.action; }
                     dlg.showModal();
+                    const auto = dlg.querySelector('[autofocus]');
+                    if (auto) auto.focus();
                 }
             }
         });
@@ -255,7 +474,7 @@
             });
         }
 
-        /* Confirmation avant soumission : onsubmit="return confirmSubmit(event, 'Titre', 'Message')" */
+        /* Confirmation avant soumission */
         function confirmSubmit(event, title, message, okLabel) {
             event.preventDefault();
             const form = event.target.closest('form');

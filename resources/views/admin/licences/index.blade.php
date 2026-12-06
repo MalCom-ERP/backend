@@ -39,22 +39,50 @@
     @endif
 
     {{-- Compteurs --}}
-    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div class="card card-pad">
-            <div class="label">Total clés</div>
-            <div class="text-3xl font-extrabold">{{ $stats['total'] }}</div>
+    <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div class="kpi-card">
+            <div class="flex items-start justify-between gap-3">
+                <div>
+                    <p class="label">Total clés</p>
+                    <p class="mt-2 text-3xl font-extrabold text-slate-900">{{ $stats['total'] }}</p>
+                </div>
+                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700">
+                    <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
+                </span>
+            </div>
         </div>
-        <div class="card card-pad">
-            <div class="label">En attente</div>
-            <div class="text-3xl font-extrabold text-amber-600">{{ $stats['inutilisees'] }}</div>
+        <div class="kpi-card">
+            <div class="flex items-start justify-between gap-3">
+                <div>
+                    <p class="label">En attente</p>
+                    <p class="mt-2 text-3xl font-extrabold text-amber-600">{{ $stats['inutilisees'] }}</p>
+                </div>
+                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
+                    <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                </span>
+            </div>
         </div>
-        <div class="card card-pad">
-            <div class="label">Actives</div>
-            <div class="text-3xl font-extrabold text-emerald-600">{{ $stats['actives'] }}</div>
+        <div class="kpi-card">
+            <div class="flex items-start justify-between gap-3">
+                <div>
+                    <p class="label">Actives</p>
+                    <p class="mt-2 text-3xl font-extrabold text-emerald-600">{{ $stats['actives'] }}</p>
+                </div>
+                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
+                    <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                </span>
+            </div>
         </div>
-        <div class="card card-pad">
-            <div class="label">Expirées / révoquées</div>
-            <div class="text-3xl font-extrabold text-rose-600">{{ $stats['expirees'] + $stats['revoquees'] }}</div>
+        <div class="kpi-card">
+            <div class="flex items-start justify-between gap-3">
+                <div>
+                    <p class="label">Expirées / révoquées</p>
+                    <p class="mt-2 text-3xl font-extrabold text-rose-600">{{ $stats['expirees'] + $stats['revoquees'] }}</p>
+                </div>
+                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600">
+                    <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>
+                </span>
+            </div>
         </div>
     </div>
 
@@ -148,6 +176,14 @@
                             </td>
                             <td class="cell-actions">
                                 <div class="flex items-center justify-end gap-1.5">
+                                    @if ($lic->boutique)
+                                        <form method="POST" action="{{ route('admin.boutiques.superviser', $lic->boutique) }}" target="_blank">
+                                            @csrf
+                                            <button type="submit" class="btn btn-supervise btn-sm" title="Superviser {{ $lic->boutique->nom }}">
+                                                <i class="bi bi-eye"></i>
+                                            </button>
+                                        </form>
+                                    @endif
                                     @if (in_array($lic->statut, ['active', 'inutilisee'], true))
                                         <form method="POST" action="{{ route('admin.licences.revoquer', $lic) }}"
                                             onsubmit="return confirmSubmit(event, 'Révoquer cette clé ?', 'La clé {{ $lic->cle_licence }} ne sera plus utilisable.', 'Révoquer')">

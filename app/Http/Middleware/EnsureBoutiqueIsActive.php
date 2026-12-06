@@ -17,7 +17,12 @@ class EnsureBoutiqueIsActive
      */
     public function handle(Request $request, Closure $next): Response
     {
-        $boutiqueId = $request->header('X-Boutique-Id') ?: (Auth::user()?->boutique_id);
+        $authUser = Auth::user();
+        if ($authUser && method_exists($authUser, 'tokenCan') && $authUser->tokenCan('supervision')) {
+            return $next($request);
+        }
+
+        $boutiqueId = $request->header('X-Boutique-Id') ?: ($authUser?->boutique_id);
 
         \Log::debug('EnsureBoutiqueIsActive middleware', [
             'header_boutique_id' => $request->header('X-Boutique-Id'),

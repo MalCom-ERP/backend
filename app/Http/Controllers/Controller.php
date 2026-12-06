@@ -46,6 +46,11 @@ abstract class Controller
             $requestedId = (int) $requestedId;
         }
 
+        // En mode supervision support, le SuperAdmin cible librement la boutique/filiale inspectée.
+        if (method_exists($user, 'tokenCan') && $user->tokenCan('supervision') && $requestedId) {
+            return $requestedId;
+        }
+
         // Seuls les administrateurs globaux et admin1 peuvent basculer librement d'une boutique à une autre
         if (in_array($user->role, ['admin', 'admin1'])) {
             if ($requestedId) {

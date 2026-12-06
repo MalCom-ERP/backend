@@ -19,6 +19,7 @@ use App\Http\Controllers\GlobalSearchController;
 // Auth Routes
 Route::post('/login', [AuthController::class, 'login'])->name('login');
 Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth:sanctum');
+Route::post('/supervision/exchange', [AuthController::class, 'exchangeSupervisionTicket']);
 
 // Licences & Abonnements Routes
 Route::post('/licences/activer', [LicenceController::class, 'activer']);
@@ -40,6 +41,7 @@ Route::get('/app-updates/download/{filename}', [App\Http\Controllers\AppUpdateCo
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('/user/check-status', [UserStatusController::class, 'checkUserStatus']);
     Route::get('/boutique/check-status', [UserStatusController::class, 'checkBoutiqueStatus']);
+    Route::post('/supervision/exit', [AuthController::class, 'exitSupervision']);
 });
 
 // Protected Routes (Authentication + Active status checks)
