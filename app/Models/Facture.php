@@ -10,6 +10,11 @@ class Facture extends Model
     use HasFactory;
     protected $guarded = [];
 
+    protected $casts = [
+        'montant_total' => 'float',
+        'montant_paye' => 'float',
+    ];
+
     public function factureVentes()
     {
         return $this->hasMany(FactureVente::class);

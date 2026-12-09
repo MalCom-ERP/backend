@@ -11,6 +11,12 @@ class TransfertDetail extends Model
 
     protected $guarded = [];
 
+    protected $casts = [
+        'quantite' => 'float',
+        'prix_achat' => 'float',
+        'prix_vente' => 'float',
+    ];
+
     public function transfert()
     {
         return $this->belongsTo(Transfert::class, 'transfert_id');

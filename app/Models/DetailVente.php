@@ -9,6 +9,22 @@ class DetailVente extends Model
 {
     use HasFactory;
     protected $guarded = [];
+
+    protected $casts = [
+        'quantite' => 'float',
+        'quantite_restante' => 'float',
+        'quantite_conditionnement' => 'float',
+        'prix_unitaire' => 'float',
+        'montant_total' => 'float',
+        'remise' => 'float',
+        'surplus' => 'float',
+        'surplus_unitaire' => 'float',
+        'prix_base' => 'float',
+        'total_quantite' => 'float',
+        'total_qty' => 'float',
+        'total_montant' => 'float',
+        'total_amount' => 'float',
+    ];
     // On definit la relation entre les details de vente et les ventes
     public function vente()
     {

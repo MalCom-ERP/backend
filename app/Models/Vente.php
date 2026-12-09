@@ -16,6 +16,10 @@ class Vente extends Model
         'montant_total' => 'float',
         'montant_avance' => 'float',
         'montant_restant' => 'float',
+        'remise' => 'float',
+        'surplus' => 'float',
+        'montant_recu' => 'float',
+        'monnaie_rendue' => 'float',
         'details_paiement' => 'array',
     ];
     // On definit la relation entre les ventes et les produits

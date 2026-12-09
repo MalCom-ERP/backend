@@ -20,6 +20,13 @@ class Produit extends Model
         'duree_garantie_mois' => 'integer',
         'est_consignable' => 'boolean',
         'montant_consigne_unitaire' => 'float',
+        'quantite_conditionnement' => 'float',
+        'prix_achat' => 'float',
+        'prix_vente' => 'float',
+        'prix_detail' => 'float',
+        'prix_demi_gros' => 'float',
+        'prix_gros' => 'float',
+        'prix_conditionnement' => 'float',
     ];
 
     protected $appends = [

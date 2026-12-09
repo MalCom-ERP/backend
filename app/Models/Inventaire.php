@@ -11,6 +11,14 @@ class Inventaire extends Model
     use HasApiTokens;
     use HasFactory;
     protected $guarded = [];
+
+    protected $casts = [
+        'quantite' => 'float',
+        'prix_achat' => 'float',
+        'prix_vente' => 'float',
+        'remise' => 'float',
+        'surplus' => 'float',
+    ];
     // On definit la relation entre les inventaires et les produits
     public function produit()
     {
