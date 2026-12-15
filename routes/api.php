@@ -160,6 +160,16 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
         Route::post('entrepots/hybride/reserve-vers-rayon', [TransfertController::class, 'deplacerStockHybride']);
         Route::get('entrepots/produit/{id}/stocks', [TransfertController::class, 'productMultiDepotStock']);
 
+        // Lots FEFO, Picking List & Inventaire Physique à l'aveugle
+        Route::get('entrepots/lots', [\App\Http\Controllers\WarehouseAdvancedController::class, 'lotsIndex']);
+        Route::post('entrepots/lots', [\App\Http\Controllers\WarehouseAdvancedController::class, 'lotStore']);
+        Route::post('entrepots/lots/sortir-fefo', [\App\Http\Controllers\WarehouseAdvancedController::class, 'sortirFefo']);
+        Route::get('entrepots/bons/{id}/picking-list', [\App\Http\Controllers\WarehouseAdvancedController::class, 'pickingList']);
+        Route::get('entrepots/inventaires-physiques', [\App\Http\Controllers\WarehouseAdvancedController::class, 'inventairesIndex']);
+        Route::post('entrepots/inventaires-physiques', [\App\Http\Controllers\WarehouseAdvancedController::class, 'inventaireStore']);
+        Route::post('entrepots/inventaires-physiques/{id}/compter', [\App\Http\Controllers\WarehouseAdvancedController::class, 'inventaireCompter']);
+        Route::post('entrepots/inventaires-physiques/{id}/valider', [\App\Http\Controllers\WarehouseAdvancedController::class, 'inventaireValider'])->middleware('role:admin');
+
         // Bons d'Enlèvement & Sorties d'Entrepôt
         Route::get('bons-enlevement', [App\Http\Controllers\BonEnlevementController::class, 'index']);
         Route::post('bons-enlevement', [App\Http\Controllers\BonEnlevementController::class, 'store']);

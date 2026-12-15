@@ -385,105 +385,103 @@ class PdfController extends Controller
                 ];
 
             case 'journal':
+            case 'grand_livre':
+            case 'balance':
+            case 'compte_resultat':
+            case 'bilan':
+                $isGroupeScope = request('scope', 'boutique') === 'groupe';
+                $scopeTarget = $isGroupeScope
+                    ? $activeBoutique->getRootBoutique()->getGroupBoutiqueIds()
+                    : $activeBoutique->id;
+                $eliminerInterco = $isGroupeScope && request()->boolean('eliminer_interco', true);
                 $boutique = $activeBoutique;
-                $journalId = request('journal_id');
-                $startDate = request('start_date') ?? request('date_debut');
-                $endDate = request('end_date') ?? request('date_fin');
-                $search = request('search');
-
-                $comptaService = app(\App\Services\ComptaService::class);
-                $ecritures = $comptaService->getJournalEcritures($boutique->id, $journalId, $startDate, $endDate, $search);
-
-                $totalDebit = 0;
-                $totalCredit = 0;
-                foreach ($ecritures as $e) {
-                    foreach ($e->lignes as $l) {
-                        $totalDebit += (float) $l->debit;
-                        $totalCredit += (float) $l->credit;
-                    }
+                if ($isGroupeScope) {
+                    $boutique = clone $activeBoutique;
+                    $boutique->nom = 'Consolidé Groupe — ' . $activeBoutique->nom;
                 }
 
-                $journalModel = $journalId ? \App\Models\JournalComptable::find($journalId) : null;
-
-                return [
-                    'boutique' => $boutique,
-                    'ecritures' => $ecritures,
-                    'totalDebit' => $totalDebit,
-                    'totalCredit' => $totalCredit,
-                    'journal' => $journalModel,
-                    'filters' => [
-                        'start_date' => $startDate ? \Carbon\Carbon::parse($startDate)->format('d/m/Y') : null,
-                        'end_date' => $endDate ? \Carbon\Carbon::parse($endDate)->format('d/m/Y') : null,
-                        'journal_libelle' => $journalModel ? $journalModel->libelle : 'Tous les journaux',
-                    ],
-                    'date' => now()
-                ];
-
-            case 'grand_livre':
-                $boutique = $activeBoutique;
-                $compteId = request('compte_id');
                 $startDate = request('start_date') ?? request('date_debut');
                 $endDate = request('end_date') ?? request('date_fin');
-
                 $comptaService = app(\App\Services\ComptaService::class);
-                $grandLivre = $comptaService->getGrandLivre($boutique->id, $startDate, $endDate, $compteId);
-                $compteModel = $compteId ? \App\Models\CompteComptable::find($compteId) : null;
 
-                return [
-                    'boutique' => $boutique,
-                    'grandLivre' => $grandLivre,
-                    'compte' => $compteModel,
-                    'filters' => [
-                        'start_date' => $startDate ? \Carbon\Carbon::parse($startDate)->format('d/m/Y') : null,
-                        'end_date' => $endDate ? \Carbon\Carbon::parse($endDate)->format('d/m/Y') : null,
-                        'compte_libelle' => $compteModel ? ($compteModel->numero . ' - ' . $compteModel->libelle) : 'Tous les comptes',
-                    ],
-                    'date' => now()
-                ];
+                if ($type === 'journal') {
+                    $journalId = request('journal_id');
+                    $search = request('search');
+                    $ecritures = $comptaService->getJournalEcritures($scopeTarget, $journalId, $startDate, $endDate, $search);
 
-            case 'balance':
-                $boutique = $activeBoutique;
-                $startDate = request('start_date') ?? request('date_debut');
-                $endDate = request('end_date') ?? request('date_fin');
+                    $totalDebit = 0;
+                    $totalCredit = 0;
+                    foreach ($ecritures as $e) {
+                        foreach ($e->lignes as $l) {
+                            $totalDebit += (float) $l->debit;
+                            $totalCredit += (float) $l->credit;
+                        }
+                    }
 
-                $comptaService = app(\App\Services\ComptaService::class);
-                $balance = $comptaService->getBalanceGenerale($boutique->id, $startDate, $endDate);
+                    $journalModel = $journalId ? \App\Models\JournalComptable::find($journalId) : null;
 
-                return [
-                    'boutique' => $boutique,
-                    'balance' => $balance,
-                    'filters' => [
-                        'start_date' => $startDate ? \Carbon\Carbon::parse($startDate)->format('d/m/Y') : null,
-                        'end_date' => $endDate ? \Carbon\Carbon::parse($endDate)->format('d/m/Y') : null,
-                    ],
-                    'date' => now()
-                ];
+                    return [
+                        'boutique' => $boutique,
+                        'ecritures' => $ecritures,
+                        'totalDebit' => $totalDebit,
+                        'totalCredit' => $totalCredit,
+                        'journal' => $journalModel,
+                        'filters' => [
+                            'start_date' => $startDate ? \Carbon\Carbon::parse($startDate)->format('d/m/Y') : null,
+                            'end_date' => $endDate ? \Carbon\Carbon::parse($endDate)->format('d/m/Y') : null,
+                            'journal_libelle' => $journalModel ? $journalModel->libelle : 'Tous les journaux',
+                        ],
+                        'date' => now()
+                    ];
+                }
 
-            case 'compte_resultat':
-                $boutique = $activeBoutique;
-                $startDate = request('start_date') ?? request('date_debut');
-                $endDate = request('end_date') ?? request('date_fin');
+                if ($type === 'grand_livre') {
+                    $compteId = request('compte_id') ? (int) request('compte_id') : null;
+                    $grandLivre = $comptaService->getGrandLivre($scopeTarget, $startDate, $endDate, $compteId, $eliminerInterco);
+                    $compteModel = $compteId ? \App\Models\CompteComptable::find($compteId) : null;
 
-                $comptaService = app(\App\Services\ComptaService::class);
-                $resultat = $comptaService->getCompteResultat($boutique->id, $startDate, $endDate);
+                    return [
+                        'boutique' => $boutique,
+                        'grandLivre' => $grandLivre,
+                        'compte' => $compteModel,
+                        'filters' => [
+                            'start_date' => $startDate ? \Carbon\Carbon::parse($startDate)->format('d/m/Y') : null,
+                            'end_date' => $endDate ? \Carbon\Carbon::parse($endDate)->format('d/m/Y') : null,
+                            'compte_libelle' => $compteModel ? ($compteModel->numero . ' - ' . $compteModel->libelle) : 'Tous les comptes',
+                        ],
+                        'date' => now()
+                    ];
+                }
 
-                return [
-                    'boutique' => $boutique,
-                    'resultat' => $resultat,
-                    'filters' => [
-                        'start_date' => $startDate ? \Carbon\Carbon::parse($startDate)->format('d/m/Y') : null,
-                        'end_date' => $endDate ? \Carbon\Carbon::parse($endDate)->format('d/m/Y') : null,
-                    ],
-                    'date' => now()
-                ];
+                if ($type === 'balance') {
+                    $balance = $comptaService->getBalanceGenerale($scopeTarget, $startDate, $endDate, $eliminerInterco);
 
-            case 'bilan':
-                $boutique = $activeBoutique;
-                $startDate = request('start_date') ?? request('date_debut');
-                $endDate = request('end_date') ?? request('date_fin');
+                    return [
+                        'boutique' => $boutique,
+                        'balance' => $balance,
+                        'filters' => [
+                            'start_date' => $startDate ? \Carbon\Carbon::parse($startDate)->format('d/m/Y') : null,
+                            'end_date' => $endDate ? \Carbon\Carbon::parse($endDate)->format('d/m/Y') : null,
+                        ],
+                        'date' => now()
+                    ];
+                }
 
-                $comptaService = app(\App\Services\ComptaService::class);
-                $bilan = $comptaService->getBilan($boutique->id, $startDate, $endDate);
+                if ($type === 'compte_resultat') {
+                    $resultat = $comptaService->getCompteResultat($scopeTarget, $startDate, $endDate, $eliminerInterco);
+
+                    return [
+                        'boutique' => $boutique,
+                        'resultat' => $resultat,
+                        'filters' => [
+                            'start_date' => $startDate ? \Carbon\Carbon::parse($startDate)->format('d/m/Y') : null,
+                            'end_date' => $endDate ? \Carbon\Carbon::parse($endDate)->format('d/m/Y') : null,
+                        ],
+                        'date' => now()
+                    ];
+                }
+
+                $bilan = $comptaService->getBilan($scopeTarget, $startDate, $endDate, $eliminerInterco);
 
                 return [
                     'boutique' => $boutique,

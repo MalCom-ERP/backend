@@ -658,6 +658,47 @@ class ComptaService
                     $vente->user_id
                 );
             }
+
+            // Inventaire permanent optionnel : sortie de stock CAMV (D 6031 / C 311) au CUMP
+            if ($vente->type_paiement !== 'proforma' && $boutique && $boutique->inventaire_permanent) {
+                $camvExists = EcritureComptable::where('source_type', 'VenteCAMV')
+                    ->where('source_id', $vente->id)
+                    ->exists();
+
+                if (!$camvExists) {
+                    $vente->loadMissing('detailVentes');
+                    $coutTotal = 0.0;
+                    foreach ($vente->detailVentes as $dv) {
+                        $qteBase = round((float) $dv->quantite * max(0.001, (float) ($dv->quantite_conditionnement ?: 1)), 3);
+                        $pa = (float) (\App\Models\Stock::where('produit_id', $dv->produit_id)
+                            ->where('boutique_id', $vente->boutique_id)
+                            ->value('prix_achat') ?? 0);
+                        if ($pa <= 0 && !empty($dv->cout_achat)) {
+                            $pa = (float) $dv->cout_achat;
+                        }
+                        $coutTotal += round($qteBase * max(0, $pa), 2);
+                    }
+
+                    $coutTotal = round($coutTotal, 2);
+                    if ($coutTotal > 0) {
+                        $this->ensureCompteSystem('6031', 'Variation des stocks de marchandises', 6, 'charge', 'debit');
+                        $this->ensureCompteSystem('311', 'Stocks de marchandises', 3, 'actif', 'debit');
+                        $this->createEcriture(
+                            $vente->boutique_id,
+                            'OD',
+                            $date,
+                            "Sortie de stock CAMV — Vente #{$vente->id}",
+                            [
+                                ['numero' => '6031', 'debit' => $coutTotal, 'credit' => 0, 'libelle' => "Coût d'achat marchandises vendues (Vente #{$vente->id})"],
+                                ['numero' => '311', 'debit' => 0, 'credit' => $coutTotal, 'libelle' => "Sortie stock CUMP (Vente #{$vente->id})"],
+                            ],
+                            'VenteCAMV',
+                            $vente->id,
+                            $vente->user_id
+                        );
+                    }
+                }
+            }
         } catch (\Exception $e) {
             Log::error("Erreur ComptaService::enregistrerVente: " . $e->getMessage(), [
                 'vente_id' => $vente->id,
@@ -709,6 +750,33 @@ class ComptaService
                     $vente->id,
                     $vente->user_id
                 );
+
+                // Contre-passation éventuelle de l'écriture CAMV (Inventaire permanent 6031/311)
+                $origCamv = EcritureComptable::where('source_type', 'VenteCAMV')
+                    ->where('source_id', $vente->id)
+                    ->with('lignes')
+                    ->first();
+                if ($origCamv && $origCamv->lignes->count() > 0) {
+                    $lignesCamvRev = [];
+                    foreach ($origCamv->lignes as $lc) {
+                        $lignesCamvRev[] = [
+                            'compte_id' => $lc->compte_id,
+                            'debit' => (float) $lc->credit,
+                            'credit' => (float) $lc->debit,
+                            'libelle' => "Réintégration CAMV : Annulation Vente #{$vente->id}",
+                        ];
+                    }
+                    $this->createEcriture(
+                        $vente->boutique_id,
+                        'OD',
+                        $date,
+                        "Réintégration stock CAMV — Annulation Vente #{$vente->id}",
+                        $lignesCamvRev,
+                        'AnnulationVenteCAMV',
+                        $vente->id,
+                        $vente->user_id
+                    );
+                }
                 return;
             }
 

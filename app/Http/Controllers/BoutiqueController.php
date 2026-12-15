@@ -311,6 +311,7 @@ class BoutiqueController extends Controller
     {
         $boutique = Boutique::with('nature')->findOrFail($id);
         $boutique->logo = $boutique->getEffectiveLogo();
+        $boutique->group_boutiques_count = count($boutique->getRootBoutique()->getGroupBoutiqueIds());
         return response()->json($boutique, 200);
     }
 

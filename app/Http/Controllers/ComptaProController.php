@@ -251,6 +251,7 @@ class ComptaProController extends Controller
             'tva_active' => (bool) $b->tva_active,
             'taux_tva' => (float) ($b->taux_tva ?? 18),
             'numero_nif' => $b->numero_nif,
+            'inventaire_permanent' => (bool) ($b->inventaire_permanent ?? false),
         ], 200);
     }
 
@@ -261,10 +262,11 @@ class ComptaProController extends Controller
             'tva_active' => 'required|boolean',
             'taux_tva' => 'required|numeric|min:0|max:50',
             'numero_nif' => 'nullable|string|max:80',
+            'inventaire_permanent' => 'nullable|boolean',
         ]);
         $b->update($data);
         $this->comptaPro->logAudit((int) $b->id, Auth::id(), 'CONFIG_TVA', 'Boutique', (int) $b->id, $data);
-        return response()->json(['message' => 'Paramètres TVA mis à jour.', 'boutique' => $b], 200);
+        return response()->json(['message' => 'Paramètres fiscaux et comptables mis à jour.', 'boutique' => $b], 200);
     }
 
     public function declarationTva(Request $request)

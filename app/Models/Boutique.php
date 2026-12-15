@@ -32,6 +32,7 @@ class Boutique extends Model
         'type_etablissement',
         'tva_active',
         'taux_tva',
+        'inventaire_permanent',
         'numero_nif',
         'date_expiration_licence'
     ];
@@ -41,6 +42,7 @@ class Boutique extends Model
         'is_active' => 'boolean',
         'tva_active' => 'boolean',
         'taux_tva' => 'float',
+        'inventaire_permanent' => 'boolean',
     ];
 
     /**
