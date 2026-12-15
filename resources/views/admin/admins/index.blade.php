@@ -32,7 +32,7 @@
             <div class="flex items-start justify-between gap-3">
                 <div>
                     <p class="label">Comptes actifs</p>
-                    <p class="mt-2 text-3xl font-extrabold text-emerald-600">{{ $comptes->where('is_active', true)->count() }}</p>
+                    <p class="mt-2 text-3xl font-extrabold text-emerald-600">{{ $comptes->filter(fn ($c) => (bool) ($c->user?->is_active))->count() }}</p>
                 </div>
                 <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
                     <i class="bi bi-check-circle-fill text-lg"></i>
@@ -120,8 +120,8 @@
                                                 </a>
                                                 <form method="POST" action="{{ route('admin.boutiques.superviser', $p) }}" target="_blank" class="inline">
                                                     @csrf
-                                                    <input type="hidden" name="user_id" value="{{ $c->id }}">
-                                                    <button type="submit" class="btn btn-supervise btn-sm !min-h-0 !px-2 !py-1 !text-[11px]" title="Superviser cette boutique en tant que {{ $c->name }}">
+                                                    <input type="hidden" name="user_id" value="{{ $u->id }}">
+                                                    <button type="submit" class="btn btn-supervise btn-sm !min-h-0 !px-2 !py-1 !text-[11px]" title="Superviser cette boutique en tant que {{ $u->name }}">
                                                         <i class="bi bi-eye"></i> Superviser
                                                     </button>
                                                 </form>
