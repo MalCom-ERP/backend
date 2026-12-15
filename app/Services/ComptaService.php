@@ -12,6 +12,7 @@ use App\Models\Expense;
 use App\Models\CommandeAchat;
 use App\Models\Fournee;
 use App\Models\PaiementFournisseur;
+use App\Models\Transfert;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -53,10 +54,28 @@ class ComptaService
             str_contains($m, 'monnaie') ||
             str_contains($m, 'momo')
         ) {
+            $numero = '558';
+            $label = 'Mobile Money';
+            $compteLibelle = 'Instruments de monnaie électronique (Mobile Money)';
+
+            if (str_contains($m, 'orange')) {
+                $numero = '5581';
+                $label = 'Orange Money';
+                $compteLibelle = 'Compte électronique Orange Money';
+            } elseif (str_contains($m, 'wave')) {
+                $numero = '5582';
+                $label = 'Wave';
+                $compteLibelle = 'Compte électronique Wave';
+            } elseif (str_contains($m, 'moov')) {
+                $numero = '5583';
+                $label = 'Moov Money';
+                $compteLibelle = 'Compte électronique Moov Money';
+            }
+
             CompteComptable::firstOrCreate(
-                ['numero' => '558', 'boutique_id' => null],
+                ['numero' => $numero, 'boutique_id' => null],
                 [
-                    'libelle' => 'Instruments de monnaie électronique (Orange Money, Wave, Moov)',
+                    'libelle' => $compteLibelle,
                     'classe' => 5,
                     'type' => 'actif',
                     'sens_normal' => 'debit',
@@ -65,16 +84,7 @@ class ComptaService
                 ]
             );
 
-            $label = 'Mobile Money';
-            if (str_contains($m, 'orange')) {
-                $label = 'Orange Money';
-            } elseif (str_contains($m, 'wave')) {
-                $label = 'Wave';
-            } elseif (str_contains($m, 'moov')) {
-                $label = 'Moov Money';
-            }
-
-            return ['numero' => '558', 'journal' => 'CA', 'label' => $label];
+            return ['numero' => $numero, 'journal' => 'CA', 'label' => $label];
         }
 
         if (
@@ -110,18 +120,17 @@ class ComptaService
         if (is_array($details)) {
             $map = [
                 'especes' => ['numero' => '571', 'label' => 'Espèces'],
-                'orange_money' => ['numero' => '558', 'label' => 'Orange Money'],
-                'wave' => ['numero' => '558', 'label' => 'Wave'],
-                'moov_money' => ['numero' => '558', 'label' => 'Moov Money'],
+                'orange_money' => ['numero' => '5581', 'label' => 'Orange Money'],
+                'wave' => ['numero' => '5582', 'label' => 'Wave'],
+                'moov_money' => ['numero' => '5583', 'label' => 'Moov Money'],
                 'carte' => ['numero' => '521', 'label' => 'Carte / Banque'],
             ];
 
-            $has558 = false;
             foreach ($map as $key => $info) {
                 $val = max(0, round((float) ($details[$key] ?? 0), 2));
                 if ($val > 0) {
-                    if ($info['numero'] === '558') {
-                        $has558 = true;
+                    if (str_starts_with($info['numero'], '558')) {
+                        $this->resolveCompteTresorerie($key);
                     }
                     $channels[] = [
                         'key' => $key,
@@ -130,10 +139,6 @@ class ComptaService
                         'amount' => $val,
                     ];
                 }
-            }
-
-            if ($has558) {
-                $this->resolveCompteTresorerie('mobile');
             }
         }
 
@@ -1931,6 +1936,214 @@ class ComptaService
         } catch (\Exception $e) {
             Log::error("Erreur ComptaService::enregistrerAnnulationFournee: " . $e->getMessage(), [
                 'fournee_id' => $fournee->id,
+            ]);
+        }
+    }
+
+    /**
+     * S'assure que le compte de liaison inter-établissements SYSCOHADA (185)
+     * et le compte Variation de stocks (6031) existent.
+     */
+    protected function ensureCompteInterEtablissement(): void
+    {
+        $this->ensureSyscohadaSeeded();
+
+        CompteComptable::firstOrCreate(
+            ['numero' => '185', 'boutique_id' => null],
+            [
+                'libelle' => 'Comptes permanents non bloqués des établissements et succursales',
+                'classe' => 1,
+                'type' => 'passif',
+                'sens_normal' => 'credit',
+                'is_system' => true,
+                'is_active' => true,
+            ]
+        );
+
+        CompteComptable::firstOrCreate(
+            ['numero' => '6031', 'boutique_id' => null],
+            [
+                'libelle' => 'Variations des stocks de marchandises',
+                'classe' => 6,
+                'type' => 'charge',
+                'sens_normal' => 'debit',
+                'is_system' => true,
+                'is_active' => true,
+            ]
+        );
+    }
+
+    /**
+     * Comptabilise l'expédition de marchandises vers un autre établissement du groupe :
+     * Côté expéditeur : Débit 185 (Liaison) / Crédit 311 (Marchandises).
+     */
+    public function enregistrerTransfertSortant(Transfert $transfert): void
+    {
+        try {
+            $valeur = round((float) $transfert->valeur_totale, 2);
+            if ($valeur <= 0) {
+                return;
+            }
+
+            $already = EcritureComptable::where('boutique_id', $transfert->boutique_source_id)
+                ->where('source_type', 'TransfertSortant')
+                ->where('source_id', $transfert->id)
+                ->exists();
+            if ($already) {
+                return;
+            }
+
+            $this->ensureCompteInterEtablissement();
+            $transfert->loadMissing('boutiqueDest');
+            $destNom = $transfert->boutiqueDest?->nom ?: ('Établissement #' . $transfert->boutique_dest_id);
+            $date = $transfert->date_expedition?->format('Y-m-d') ?: ($transfert->date_transfert?->format('Y-m-d') ?: date('Y-m-d'));
+
+            $this->createEcriture(
+                (int) $transfert->boutique_source_id,
+                'OD',
+                $date,
+                "Transfert sortant {$transfert->numero_transfert} vers {$destNom}",
+                [
+                    [
+                        'numero' => '185',
+                        'debit' => $valeur,
+                        'credit' => 0,
+                        'libelle' => "Créance liaison inter-établissement ({$destNom})",
+                    ],
+                    [
+                        'numero' => '311',
+                        'debit' => 0,
+                        'credit' => $valeur,
+                        'libelle' => "Sortie stock marchandises ({$transfert->numero_transfert})",
+                    ],
+                ],
+                'TransfertSortant',
+                $transfert->id,
+                $transfert->valide_expedition_user_id ?? $transfert->user_id
+            );
+        } catch (\Exception $e) {
+            Log::error("Erreur ComptaService::enregistrerTransfertSortant: " . $e->getMessage(), [
+                'transfert_id' => $transfert->id,
+            ]);
+        }
+    }
+
+    /**
+     * Comptabilise la réception de marchandises par l'établissement destinataire :
+     * Débit 311 (valeur reçue) [+ Débit 6031 si écart/perte en transit] / Crédit 185 (valeur expédiée).
+     */
+    public function enregistrerTransfertEntrant(Transfert $transfert, float $valeurRecue, float $valeurEcart = 0): void
+    {
+        try {
+            $recu = max(0, round($valeurRecue, 2));
+            $ecart = max(0, round($valeurEcart, 2));
+            $totalCredit = round($recu + $ecart, 2);
+            if ($totalCredit <= 0) {
+                return;
+            }
+
+            $already = EcritureComptable::where('boutique_id', $transfert->boutique_dest_id)
+                ->where('source_type', 'TransfertEntrant')
+                ->where('source_id', $transfert->id)
+                ->exists();
+            if ($already) {
+                return;
+            }
+
+            $this->ensureCompteInterEtablissement();
+            $transfert->loadMissing('boutiqueSource');
+            $sourceNom = $transfert->boutiqueSource?->nom ?: ('Établissement #' . $transfert->boutique_source_id);
+            $date = $transfert->date_reception?->format('Y-m-d') ?: date('Y-m-d');
+
+            $lignes = [];
+            if ($recu > 0) {
+                $lignes[] = [
+                    'numero' => '311',
+                    'debit' => $recu,
+                    'credit' => 0,
+                    'libelle' => "Entrée stock marchandises ({$transfert->numero_transfert})",
+                ];
+            }
+            if ($ecart > 0) {
+                $lignes[] = [
+                    'numero' => '6031',
+                    'debit' => $ecart,
+                    'credit' => 0,
+                    'libelle' => "Écart / manquant en transit ({$transfert->numero_transfert})",
+                ];
+            }
+            $lignes[] = [
+                'numero' => '185',
+                'debit' => 0,
+                'credit' => $totalCredit,
+                'libelle' => "Dette liaison inter-établissement ({$sourceNom})",
+            ];
+
+            $this->createEcriture(
+                (int) $transfert->boutique_dest_id,
+                'OD',
+                $date,
+                "Réception transfert {$transfert->numero_transfert} depuis {$sourceNom}",
+                $lignes,
+                'TransfertEntrant',
+                $transfert->id,
+                $transfert->recepteur_user_id ?? $transfert->user_id
+            );
+        } catch (\Exception $e) {
+            Log::error("Erreur ComptaService::enregistrerTransfertEntrant: " . $e->getMessage(), [
+                'transfert_id' => $transfert->id,
+            ]);
+        }
+    }
+
+    /**
+     * Contre-passe l'écriture sortante côté source lorsqu'un transfert en transit est annulé.
+     */
+    public function enregistrerAnnulationTransfertSortant(Transfert $transfert): void
+    {
+        try {
+            $valeur = round((float) $transfert->valeur_totale, 2);
+            if ($valeur <= 0) {
+                return;
+            }
+
+            $already = EcritureComptable::where('boutique_id', $transfert->boutique_source_id)
+                ->where('source_type', 'AnnulationTransfertSortant')
+                ->where('source_id', $transfert->id)
+                ->exists();
+            if ($already) {
+                return;
+            }
+
+            $this->ensureCompteInterEtablissement();
+            $date = date('Y-m-d');
+
+            $this->createEcriture(
+                (int) $transfert->boutique_source_id,
+                'OD',
+                $date,
+                "Annulation transfert en transit {$transfert->numero_transfert}",
+                [
+                    [
+                        'numero' => '311',
+                        'debit' => $valeur,
+                        'credit' => 0,
+                        'libelle' => "Réintégration stock marchandises ({$transfert->numero_transfert})",
+                    ],
+                    [
+                        'numero' => '185',
+                        'debit' => 0,
+                        'credit' => $valeur,
+                        'libelle' => "Extourne liaison inter-établissement ({$transfert->numero_transfert})",
+                    ],
+                ],
+                'AnnulationTransfertSortant',
+                $transfert->id,
+                Auth::id() ?? $transfert->user_id
+            );
+        } catch (\Exception $e) {
+            Log::error("Erreur ComptaService::enregistrerAnnulationTransfertSortant: " . $e->getMessage(), [
+                'transfert_id' => $transfert->id,
             ]);
         }
     }

@@ -20,8 +20,8 @@ class BonEnlevementDetail extends Model
     ];
 
     protected $casts = [
-        'quantite_commandee' => 'integer',
-        'quantite_livree' => 'integer',
+        'quantite_commandee' => 'float',
+        'quantite_livree' => 'float',
     ];
 
     public function bonEnlevement()

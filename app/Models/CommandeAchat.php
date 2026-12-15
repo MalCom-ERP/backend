@@ -14,6 +14,8 @@ class CommandeAchat extends Model
     protected $fillable = [
         'reference',
         'boutique_id',
+        'entrepot_destination_id',
+        'vers_reserve',
         'fournisseur_id',
         'user_id',
         'statut',
@@ -32,6 +34,7 @@ class CommandeAchat extends Model
         'date_reception',
         'numero_facture_fournisseur',
         'note',
+        'ventilation_json',
     ];
 
     protected $casts = [
@@ -46,11 +49,18 @@ class CommandeAchat extends Model
         'date_commande' => 'date:Y-m-d',
         'date_echeance' => 'date:Y-m-d',
         'date_reception' => 'datetime',
+        'vers_reserve' => 'boolean',
+        'ventilation_json' => 'array',
     ];
 
     public function boutique()
     {
         return $this->belongsTo(Boutique::class, 'boutique_id');
+    }
+
+    public function entrepotDestination()
+    {
+        return $this->belongsTo(Boutique::class, 'entrepot_destination_id');
     }
 
     public function fournisseur()

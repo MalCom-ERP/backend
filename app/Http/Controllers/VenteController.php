@@ -495,6 +495,9 @@ class VenteController extends Controller
 
             DB::commit();
             BoutiqueCacheService::bump($boutique_id, ['ventes', 'produits', 'dashboard', 'clients']);
+            if ($enlevementAutreDepot && $entrepotEnlevementId) {
+                BoutiqueCacheService::bump($entrepotEnlevementId, ['produits', 'dashboard']);
+            }
             return response()->json(["message" => "Vente Annulée avec succès"], 200);
         } catch (\Exception $e) {
             DB::rollBack();
@@ -1455,19 +1458,31 @@ class VenteController extends Controller
                     if ($enlevementAutreDepot) {
                         $stockEntrepot = Stock::where('produit_id', $pId)
                             ->where('boutique_id', $entrepotEnlevementId)
+                            ->lockForUpdate()
                             ->first();
-                        if (!$stockEntrepot || ((float) $stockEntrepot->quantite + 0.0005) < $qteStockADeduire) {
-                            $dispoDepot = $stockEntrepot ? $stockEntrepot->quantite : 0;
-                            throw new \Exception("Stock insuffisant dans l'entrepôt sélectionné pour $pNom (disponible : $dispoDepot).");
+                        $dispoDepot = $stockEntrepot ? $stockEntrepot->quantite_disponible : 0.0;
+                        if (!$stockEntrepot || ($dispoDepot + 0.0005) < $qteStockADeduire) {
+                            throw new \Exception("Stock disponible insuffisant dans l'entrepôt sélectionné pour $pNom (disponible : $dispoDepot).");
                         }
+                        $stockEntrepot->quantite_reservee = round((float) $stockEntrepot->quantite_reservee + $qteStockADeduire, 3);
+                        $stockEntrepot->save();
                         $stockForPricing = $stockEntrepot ?: $stock;
                         $emplacementDepot = $stockEntrepot->emplacement;
                     } else {
-                        if (!$stock || ((float) $stock->quantite + 0.0005) < $qteStockADeduire) {
-                            throw new \Exception("Stock insuffisant pour $pNom");
+                        $stockLocked = Stock::where('produit_id', $pId)
+                            ->where('boutique_id', $boutique_id)
+                            ->lockForUpdate()
+                            ->first();
+                        $dispoLocal = $stockLocked ? $stockLocked->quantite_disponible : 0.0;
+                        if (!$stockLocked || ($dispoLocal + 0.0005) < $qteStockADeduire) {
+                            throw new \Exception("Stock insuffisant pour $pNom (disponible : $dispoLocal).");
                         }
-                        $stock->quantite = max(0, round((float) $stock->quantite - $qteStockADeduire, 3));
-                        $stock->save();
+                        $stockLocked->quantite = max(0, round((float) $stockLocked->quantite - $qteStockADeduire, 3));
+                        if ((float) $stockLocked->quantite_reserve > $stockLocked->quantite) {
+                            $stockLocked->quantite_reserve = $stockLocked->quantite;
+                        }
+                        $stockLocked->save();
+                        $stock = $stockLocked;
                     }
 
                     // Mise à jour automatique de l'index compteur pour les pompes carburant
@@ -1524,7 +1539,7 @@ class VenteController extends Controller
                 if ($genererBon) {
                     $bonDetailsData[] = [
                         'produit_id' => $pId,
-                        'quantite_commandee' => (int) ceil($qteStockADeduire),
+                        'quantite_commandee' => round($qteStockADeduire, 3),
                         'emplacement' => $emplacementDepot,
                     ];
                 }
@@ -1620,6 +1635,9 @@ class VenteController extends Controller
 
             DB::commit();
             BoutiqueCacheService::bump($boutique_id, ['ventes', 'produits', 'dashboard', 'clients']);
+            if ($enlevementAutreDepot && $entrepotEnlevementId) {
+                BoutiqueCacheService::bump($entrepotEnlevementId, ['produits', 'dashboard']);
+            }
             return response()->json([
                 'message' => $is_proforma ? 'Pro-forma généré' : 'Vente effectuée',
                 'venteID' => $vente->id,

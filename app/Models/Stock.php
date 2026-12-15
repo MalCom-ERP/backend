@@ -13,12 +13,34 @@ class Stock extends Model
 
     protected $casts = [
         'quantite' => 'float',
+        'quantite_reservee' => 'float',
+        'quantite_reserve' => 'float',
         'seuil_alerte' => 'float',
+        'seuil_rayon' => 'float',
         'prix_vente' => 'float',
         'prix_achat' => 'float',
         'prix_demi_gros' => 'float',
         'prix_gros' => 'float',
     ];
+
+    protected $appends = [
+        'quantite_disponible',
+        'quantite_rayon',
+    ];
+
+    public function getQuantiteDisponibleAttribute(): float
+    {
+        $physique = (float) ($this->quantite ?? 0);
+        $reservee = (float) ($this->quantite_reservee ?? 0);
+        return max(0.0, round($physique - $reservee, 3));
+    }
+
+    public function getQuantiteRayonAttribute(): float
+    {
+        $physique = (float) ($this->quantite ?? 0);
+        $reserve = (float) ($this->quantite_reserve ?? 0);
+        return max(0.0, round($physique - $reserve, 3));
+    }
     // On definit la relation entre les stocks et les produits
     public function produit()
     {

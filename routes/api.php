@@ -145,11 +145,20 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
         Route::get('proformas', [VenteController::class, 'getProformas']);
         Route::post('proformas/{id}/convert', [VenteController::class, 'convertProformaToSale']);
 
-        // Transferts Inter-Boutiques (Axe 2)
+        // Transferts Inter-Boutiques & Entrepôts (Axe 2)
         Route::get('transferts/boutiques', [TransfertController::class, 'getAccessibleBoutiques']);
         Route::get('transferts', [TransfertController::class, 'index']);
         Route::get('transferts/{id}', [TransfertController::class, 'show']);
         Route::post('transferts', [TransfertController::class, 'store']);
+        Route::post('transferts/{id}/expedier', [TransfertController::class, 'expedier']);
+        Route::post('transferts/{id}/recevoir', [TransfertController::class, 'recevoir']);
+        Route::post('transferts/{id}/annuler', [TransfertController::class, 'annuler']);
+
+        // Entrepôts, Magasins Hybrides & Matrice Stock Consolidé
+        Route::get('entrepots/cockpit', [TransfertController::class, 'warehouseCockpit']);
+        Route::get('entrepots/stock-groupe', [TransfertController::class, 'groupStockMatrix']);
+        Route::post('entrepots/hybride/reserve-vers-rayon', [TransfertController::class, 'deplacerStockHybride']);
+        Route::get('entrepots/produit/{id}/stocks', [TransfertController::class, 'productMultiDepotStock']);
 
         // Bons d'Enlèvement & Sorties d'Entrepôt
         Route::get('bons-enlevement', [App\Http\Controllers\BonEnlevementController::class, 'index']);
@@ -179,11 +188,10 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
         Route::get('fournees/{id}', [\App\Http\Controllers\FourneeController::class, 'show'])->whereNumber('id');
         Route::post('fournees/{id}/annuler', [\App\Http\Controllers\FourneeController::class, 'annuler'])->whereNumber('id')->middleware('role:admin');
 
-        // Expenses Routes
-
-        Route::get('/expenses/dashboard', [ExpenseController::class, 'dashboard']);
-        Route::apiResource('expenses', ExpenseController::class);
-        Route::middleware('role:admin,gestionnaire')->group(function () {
+        // Expenses Routes (Strictement réservées à Admin & Comptable)
+        Route::middleware('role:admin,comptable')->group(function () {
+            Route::get('/expenses/dashboard', [ExpenseController::class, 'dashboard']);
+            Route::apiResource('expenses', ExpenseController::class);
         });
 
         // PDF Generation Routes
@@ -215,8 +223,8 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
         // Natures Routes
         Route::apiResource('natures', \App\Http\Controllers\NatureController::class);
 
-        // Comptabilité SYSCOHADA Routes (Accès sécurisé par rôles)
-        Route::prefix('comptabilite')->middleware('role:admin,comptable,gestionnaire')->group(function () {
+        // Comptabilité SYSCOHADA Routes (Strictement réservées à Admin & Comptable)
+        Route::prefix('comptabilite')->middleware('role:admin,comptable')->group(function () {
             Route::get('/comptes', [\App\Http\Controllers\ComptabiliteController::class, 'comptes']);
             Route::post('/comptes', [\App\Http\Controllers\ComptabiliteController::class, 'storeCompte'])->middleware('role:admin,comptable');
             Route::get('/journaux', [\App\Http\Controllers\ComptabiliteController::class, 'journaux']);

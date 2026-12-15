@@ -13,6 +13,8 @@ class TransfertDetail extends Model
 
     protected $casts = [
         'quantite' => 'float',
+        'quantite_recue' => 'float',
+        'quantite_ecart' => 'float',
         'prix_achat' => 'float',
         'prix_vente' => 'float',
     ];

@@ -25,6 +25,10 @@ class BoutiqueController extends Controller
             if ($boutiques->isEmpty()) {
                 $boutiques = Boutique::with('nature')->get();
             }
+        } elseif (strtolower((string) $user->role) === 'comptable' && $user->boutique_id) {
+            $userBoutique = Boutique::find($user->boutique_id);
+            $groupIds = $userBoutique ? $userBoutique->getRootBoutique()->getGroupBoutiqueIds() : [$user->boutique_id];
+            $boutiques = Boutique::with('nature')->whereIn('id', $groupIds)->get();
         } else {
             $boutiques = Boutique::with('nature')
                 ->where('id', $user->boutique_id)
@@ -103,6 +107,17 @@ class BoutiqueController extends Controller
             if ($boutiques->isEmpty()) {
                 $boutiques = Boutique::with('nature')->get();
             }
+            $boutiques->transform(function ($b) {
+                $b->logo = $b->getEffectiveLogo();
+                return $b;
+            });
+            return response()->json($boutiques, 200);
+        }
+
+        if (strtolower((string) $user->role) === 'comptable' && $user->boutique_id) {
+            $userBoutique = Boutique::find($user->boutique_id);
+            $groupIds = $userBoutique ? $userBoutique->getRootBoutique()->getGroupBoutiqueIds() : [$user->boutique_id];
+            $boutiques = Boutique::with('nature')->whereIn('id', $groupIds)->get();
             $boutiques->transform(function ($b) {
                 $b->logo = $b->getEffectiveLogo();
                 return $b;

@@ -12,6 +12,19 @@ use Barryvdh\DomPDF\Facade\Pdf;
 class PdfController extends Controller
 {
     /**
+     * Restreint les états comptables PDF exclusivement à l'administrateur et au comptable.
+     */
+    private function assertPdfAccess(string $type): void
+    {
+        if (in_array($type, ['journal', 'grand_livre', 'balance', 'compte_resultat', 'bilan'], true)) {
+            $role = strtolower(trim((string) (Auth::user()?->role ?? '')));
+            if (!in_array($role, ['admin', 'admin1', 'super_admin', 'comptable'], true)) {
+                abort(403, "Accès refusé : les états comptables sont strictement réservés à l'administrateur et au comptable.");
+            }
+        }
+    }
+
+    /**
      * Generate PDF based on document type
      */
     public function generatePdf(Request $request)
@@ -33,6 +46,7 @@ class PdfController extends Controller
         ]);
 
         $type = $request->input('type');
+        $this->assertPdfAccess((string) $type);
         $id = $request->input('id', 0);
 
         try {
@@ -92,6 +106,7 @@ class PdfController extends Controller
      */
     public function previewPdf(Request $request, $type, $id = 0)
     {
+        $this->assertPdfAccess((string) $type);
         try {
             $data = $this->loadData($type, $id);
             $this->prepareBoutiqueForPdf($data);

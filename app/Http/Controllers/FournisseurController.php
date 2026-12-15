@@ -327,6 +327,11 @@ class FournisseurController extends Controller
 
         $validated = $request->validate([
             'fournisseur_id' => 'nullable|exists:fournisseurs,id',
+            'entrepot_destination_id' => 'nullable|integer|exists:boutiques,id',
+            'vers_reserve' => 'nullable|boolean',
+            'ventilation' => 'nullable|array',
+            'ventilation.*.boutique_id' => 'required_with:ventilation|integer|exists:boutiques,id',
+            'ventilation.*.pourcentage' => 'required_with:ventilation|numeric|min:0|max:100',
             'statut' => 'nullable|in:en_commande,recu',
             'type_paiement' => 'nullable|in:comptant,credit,mixte',
             'moyen_paiement' => 'nullable|string|max:40',
@@ -341,12 +346,44 @@ class FournisseurController extends Controller
             'note' => 'nullable|string',
             'lignes' => 'required|array|min:1',
             'lignes.*.produit_id' => 'required|exists:produits,id',
-            'lignes.*.quantite' => 'nullable|integer|min:0',
-            'lignes.*.nombre_colis' => 'nullable|integer|min:0',
-            'lignes.*.quantite_conditionnement' => 'nullable|integer|min:1',
+            'lignes.*.quantite' => 'nullable|numeric|min:0',
+            'lignes.*.nombre_colis' => 'nullable|numeric|min:0',
+            'lignes.*.quantite_conditionnement' => 'nullable|numeric|min:0.001',
             'lignes.*.unite_achat' => 'nullable|string|max:60',
             'lignes.*.prix_achat_unitaire' => 'required|numeric|min:0',
         ]);
+
+        // Sécuriser que les dépôts cibles appartiennent au groupe de l'établissement actif
+        $activeBoutique = Boutique::find($boutiqueId);
+        $allowedDepotIds = $activeBoutique ? $activeBoutique->getRootBoutique()->getGroupBoutiqueIds() : [(int) $boutiqueId];
+
+        $entrepotDestId = !empty($validated['entrepot_destination_id'])
+            ? (int) $validated['entrepot_destination_id']
+            : (int) $boutiqueId;
+        if (!in_array($entrepotDestId, $allowedDepotIds, true)) {
+            return response()->json(['message' => "L'établissement de destination sélectionné n'appartient pas à votre groupe."], 422);
+        }
+
+        $ventilationClean = [];
+        if (!empty($validated['ventilation'])) {
+            $sumPct = 0;
+            foreach ($validated['ventilation'] as $v) {
+                $vId = (int) $v['boutique_id'];
+                $pct = round((float) $v['pourcentage'], 2);
+                if ($pct <= 0) {
+                    continue;
+                }
+                if (!in_array($vId, $allowedDepotIds, true)) {
+                    return response()->json(['message' => "Un des établissements de ventilation n'appartient pas à votre groupe."], 422);
+                }
+                $ventilationClean[] = ['boutique_id' => $vId, 'pourcentage' => $pct];
+                $sumPct += $pct;
+            }
+            if (!empty($ventilationClean) && abs($sumPct - 100) > 0.5) {
+                return response()->json(['message' => "La somme des pourcentages de ventilation doit être égale à 100% (actuellement {$sumPct}%)."], 422);
+            }
+        }
+        $versReserve = (bool) ($validated['vers_reserve'] ?? false);
 
         $statut = $validated['statut'] ?? 'recu';
         $typePaiement = $validated['type_paiement'] ?? 'comptant';
@@ -364,14 +401,14 @@ class FournisseurController extends Controller
 
         foreach ($validated['lignes'] as $ligne) {
             $produit = Produit::findOrFail($ligne['produit_id']);
-            $qCond = (int) ($ligne['quantite_conditionnement'] ?? $produit->quantite_conditionnement ?? 1);
-            if ($qCond < 1) {
+            $qCond = round((float) ($ligne['quantite_conditionnement'] ?? $produit->quantite_conditionnement ?? 1), 3);
+            if ($qCond <= 0) {
                 $qCond = 1;
             }
-            $nbColis = isset($ligne['nombre_colis']) ? (int) $ligne['nombre_colis'] : null;
-            $qteUnites = (int) ($ligne['quantite'] ?? 0);
+            $nbColis = isset($ligne['nombre_colis']) ? round((float) $ligne['nombre_colis'], 3) : null;
+            $qteUnites = round((float) ($ligne['quantite'] ?? 0), 3);
             if ($qteUnites <= 0 && $nbColis && $nbColis > 0) {
-                $qteUnites = $nbColis * $qCond;
+                $qteUnites = round($nbColis * $qCond, 3);
             }
             if ($qteUnites <= 0) {
                 continue;
@@ -438,6 +475,9 @@ class FournisseurController extends Controller
 
         $achat = DB::transaction(function () use (
             $boutiqueId,
+            $entrepotDestId,
+            $versReserve,
+            $ventilationClean,
             $user,
             $validated,
             $statut,
@@ -462,6 +502,8 @@ class FournisseurController extends Controller
             $achat = CommandeAchat::create([
                 'reference' => $reference,
                 'boutique_id' => $boutiqueId,
+                'entrepot_destination_id' => $entrepotDestId,
+                'vers_reserve' => $versReserve,
                 'fournisseur_id' => $validated['fournisseur_id'] ?? null,
                 'user_id' => $user?->id,
                 'statut' => $statut,
@@ -480,6 +522,7 @@ class FournisseurController extends Controller
                 'date_reception' => $statut === 'recu' ? now() : null,
                 'numero_facture_fournisseur' => $validated['numero_facture_fournisseur'] ?? null,
                 'note' => $validated['note'] ?? null,
+                'ventilation_json' => !empty($ventilationClean) ? $ventilationClean : null,
             ]);
 
             foreach ($preparedLines as $lineData) {
@@ -657,10 +700,14 @@ class FournisseurController extends Controller
         $achat->loadMissing(['details.produit', 'fournisseur']);
         $boutiqueId = (int) $achat->boutique_id;
         $dateStr = now()->format('Y-m-d');
+        $ventilation = is_array($achat->ventilation_json) && count($achat->ventilation_json) > 0
+            ? $achat->ventilation_json
+            : [['boutique_id' => (int) ($achat->entrepot_destination_id ?: $boutiqueId), 'pourcentage' => 100]];
+        $touchedDepots = [$boutiqueId];
 
         foreach ($achat->details as $detail) {
-            $qte = (int) ($detail->quantite_recue > 0 ? $detail->quantite_recue : $detail->quantite_commandee);
-            if ($qte <= 0) {
+            $qteTotale = round((float) ($detail->quantite_recue > 0 ? $detail->quantite_recue : $detail->quantite_commandee), 3);
+            if ($qteTotale <= 0) {
                 continue;
             }
 
@@ -668,48 +715,82 @@ class FournisseurController extends Controller
                 ? (float) $detail->cout_revient_unitaire
                 : (float) $detail->prix_achat_unitaire;
 
-            $stock = Stock::where('produit_id', $detail->produit_id)
-                ->where('boutique_id', $boutiqueId)
-                ->first();
+            $fallbackPrixVente = (float) (Stock::where('produit_id', $detail->produit_id)->value('prix_vente') ?? 0);
 
-            $fallbackPrixVente = $stock
-                ? (float) $stock->prix_vente
-                : ((float) (Stock::where('produit_id', $detail->produit_id)->value('prix_vente') ?? 0));
+            $restantADistribuer = $qteTotale;
+            $nbCibles = count($ventilation);
 
-            if ($stock) {
-                $stock->update([
-                    'quantite' => $stock->quantite + $qte,
-                    'date_reapprovisionnement' => $dateStr,
-                    'prix_achat' => $coutRevient > 0 ? $coutRevient : $stock->prix_achat,
-                    'description' => "Réception achat {$achat->reference}",
-                ]);
-            } else {
-                $stock = Stock::create([
+            foreach ($ventilation as $idx => $cible) {
+                $targetId = (int) ($cible['boutique_id'] ?? $boutiqueId);
+                $pct = (float) ($cible['pourcentage'] ?? 0);
+                if ($idx === $nbCibles - 1) {
+                    $qteDest = round($restantADistribuer, 3);
+                } else {
+                    $qteDest = round($qteTotale * ($pct / 100), 3);
+                    $restantADistribuer = round($restantADistribuer - $qteDest, 3);
+                }
+                if ($qteDest <= 0) {
+                    continue;
+                }
+
+                $touchedDepots[] = $targetId;
+                $targetBoutique = Boutique::find($targetId);
+                $toReserveZone = (bool) $achat->vers_reserve && $targetBoutique && $targetBoutique->type_etablissement === 'hybride';
+
+                $stock = Stock::where('produit_id', $detail->produit_id)
+                    ->where('boutique_id', $targetId)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($stock) {
+                    $ancienStock = max(0, (float) $stock->quantite);
+                    $ancienPa = max(0, (float) $stock->prix_achat);
+                    $nouveauQte = round($ancienStock + $qteDest, 3);
+                    $nouveauPa = ($coutRevient > 0)
+                        ? (($ancienStock > 0 && $ancienPa > 0)
+                            ? round((($ancienStock * $ancienPa) + ($qteDest * $coutRevient)) / max(0.001, $nouveauQte), 2)
+                            : $coutRevient)
+                        : $ancienPa;
+
+                    $stock->quantite = $nouveauQte;
+                    if ($toReserveZone) {
+                        $stock->quantite_reserve = round((float) $stock->quantite_reserve + $qteDest, 3);
+                    }
+                    $stock->date_reapprovisionnement = $dateStr;
+                    $stock->prix_achat = $nouveauPa;
+                    $stock->description = "Réception achat {$achat->reference}" . ($toReserveZone ? ' [Réserve]' : '');
+                    $stock->save();
+                } else {
+                    $stock = Stock::create([
+                        'produit_id' => $detail->produit_id,
+                        'boutique_id' => $targetId,
+                        'quantite' => $qteDest,
+                        'quantite_reserve' => $toReserveZone ? $qteDest : 0,
+                        'date_reapprovisionnement' => $dateStr,
+                        'prix_achat' => $coutRevient,
+                        'prix_vente' => $fallbackPrixVente,
+                        'description' => "Entrée initiale via achat {$achat->reference}",
+                    ]);
+                }
+
+                Inventaire::create([
                     'produit_id' => $detail->produit_id,
-                    'boutique_id' => $boutiqueId,
-                    'quantite' => $qte,
-                    'date_reapprovisionnement' => $dateStr,
+                    'boutique_id' => $targetId,
+                    'user_id' => $userId ?: $achat->user_id,
+                    'quantite' => $qteDest,
+                    'type' => 'ajout',
                     'prix_achat' => $coutRevient,
-                    'prix_vente' => $fallbackPrixVente,
-                    'description' => "Entrée initiale via achat {$achat->reference}",
+                    'prix_vente' => (float) ($stock->prix_vente ?: $fallbackPrixVente),
+                    'remise' => 0,
+                    'description' => "Réception fournisseur {$achat->reference}" . ($toReserveZone ? ' [Réserve]' : '') . " (CUMP/Coût: " . number_format($coutRevient, 0, ',', ' ') . " F)",
+                    'date' => $dateStr,
                 ]);
             }
-
-            Inventaire::create([
-                'produit_id' => $detail->produit_id,
-                'boutique_id' => $boutiqueId,
-                'user_id' => $userId ?: $achat->user_id,
-                'quantite' => $qte,
-                'type' => 'ajout',
-                'prix_achat' => $coutRevient,
-                'prix_vente' => $fallbackPrixVente,
-                'remise' => 0,
-                'description' => "Réception fournisseur {$achat->reference} (Coût revient: " . number_format($coutRevient, 0, ',', ' ') . " F)",
-                'date' => $dateStr,
-            ]);
         }
 
         app(ComptaService::class)->enregistrerAchatFournisseur($achat);
-        BoutiqueCacheService::bump($boutiqueId, ['produits', 'dashboard']);
+        foreach (array_unique($touchedDepots) as $tid) {
+            BoutiqueCacheService::bump((int) $tid, ['produits', 'dashboard']);
+        }
     }
 }

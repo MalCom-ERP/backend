@@ -67,7 +67,18 @@ abstract class Controller
             return \App\Models\Boutique::first()?->id;
         }
 
-        // Pour les autres rôles (vendeur, gestionnaire, comptable), la boutique assignée est impérative
+        // Le comptable peut consulter/opérer sur tous les établissements du groupe auquel il est rattaché
+        if (strtolower((string) $user->role) === 'comptable' && $requestedId) {
+            $userBoutique = $user->boutique_id ? \App\Models\Boutique::find($user->boutique_id) : null;
+            if ($userBoutique) {
+                $groupIds = $userBoutique->getRootBoutique()->getGroupBoutiqueIds();
+                if (in_array($requestedId, $groupIds, true)) {
+                    return $requestedId;
+                }
+            }
+        }
+
+        // Pour les autres rôles (vendeur, gestionnaire, comptable sans ciblage valide), la boutique assignée est impérative
         return $user->boutique_id ?: (\App\Models\Boutique::first()?->id);
     }
 }

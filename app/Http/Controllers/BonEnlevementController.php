@@ -103,7 +103,7 @@ class BonEnlevementController extends Controller
             'motif_ou_note' => 'nullable|string|max:500',
             'lignes' => 'nullable|array',
             'lignes.*.produit_id' => 'required_with:lignes|integer|exists:produits,id',
-            'lignes.*.quantite' => 'required_with:lignes|integer|min:1',
+            'lignes.*.quantite' => 'required_with:lignes|numeric|min:0.001',
         ]);
 
         $user = Auth::user();
@@ -134,12 +134,13 @@ class BonEnlevementController extends Controller
                 // la vente initiale avait déduit le stock de la boutique vendeuse : on le réintègre.
                 if (!$sameBoutique) {
                     foreach ($vente->detailVentes as $dv) {
+                        $qteDv = round((float) $dv->quantite * max(0.001, (float) ($dv->quantite_conditionnement ?: 1)), 3);
                         $stockEmitter = Stock::where('produit_id', $dv->produit_id)
                             ->where('boutique_id', $emitterId)
                             ->lockForUpdate()
                             ->first();
                         if ($stockEmitter) {
-                            $stockEmitter->quantite += (int) $dv->quantite;
+                            $stockEmitter->quantite = round((float) $stockEmitter->quantite + $qteDv, 3);
                             $stockEmitter->save();
                         }
 
@@ -148,7 +149,7 @@ class BonEnlevementController extends Controller
                             'boutique_id' => $emitterId,
                             'user_id' => $user->id,
                             'vente_id' => $vente->id,
-                            'quantite' => (int) $dv->quantite,
+                            'quantite' => $qteDv,
                             'type' => 'ajout',
                             'prix_achat' => $stockEmitter ? $stockEmitter->prix_achat : 0,
                             'prix_vente' => $dv->prix_unitaire ?? 0,
@@ -175,14 +176,27 @@ class BonEnlevementController extends Controller
                 ]);
 
                 foreach ($vente->detailVentes as $dv) {
-                    $emplacement = Stock::where('produit_id', $dv->produit_id)
+                    $qteBase = round((float) $dv->quantite * max(0.001, (float) ($dv->quantite_conditionnement ?: 1)), 3);
+                    $stockEnt = Stock::where('produit_id', $dv->produit_id)
                         ->where('boutique_id', $entrepotId)
-                        ->value('emplacement');
+                        ->lockForUpdate()
+                        ->first();
+                    $emplacement = $stockEnt?->emplacement;
+
+                    if (!$stockDejaDeduit) {
+                        $dispo = $stockEnt ? $stockEnt->quantite_disponible : 0.0;
+                        if (!$stockEnt || ($dispo + 0.0005) < $qteBase) {
+                            $pNom = $dv->produit?->nom ?? ('Produit #' . $dv->produit_id);
+                            throw new \Exception("Stock disponible insuffisant en entrepôt pour '{$pNom}' (disponible : {$dispo}, demandé : {$qteBase}).");
+                        }
+                        $stockEnt->quantite_reservee = round((float) $stockEnt->quantite_reservee + $qteBase, 3);
+                        $stockEnt->save();
+                    }
 
                     BonEnlevementDetail::create([
                         'bon_enlevement_id' => $bon->id,
                         'produit_id' => $dv->produit_id,
-                        'quantite_commandee' => (int) $dv->quantite,
+                        'quantite_commandee' => $qteBase,
                         'quantite_livree' => 0,
                         'emplacement' => $emplacement,
                     ]);
@@ -211,17 +225,27 @@ class BonEnlevementController extends Controller
 
                 foreach ($lignes as $ligne) {
                     $produitId = (int) $ligne['produit_id'];
-                    $qte = (int) $ligne['quantite'];
-                    $emplacement = Stock::where('produit_id', $produitId)
+                    $qte = round((float) $ligne['quantite'], 3);
+                    $stockEnt = Stock::where('produit_id', $produitId)
                         ->where('boutique_id', $entrepotId)
-                        ->value('emplacement');
+                        ->lockForUpdate()
+                        ->first();
+
+                    $dispo = $stockEnt ? $stockEnt->quantite_disponible : 0.0;
+                    if (!$stockEnt || ($dispo + 0.0005) < $qte) {
+                        $pNom = Produit::where('id', $produitId)->value('nom') ?: ('Produit #' . $produitId);
+                        throw new \Exception("Stock disponible insuffisant dans l'entrepôt pour '{$pNom}' (disponible : {$dispo}, demandé : {$qte}).");
+                    }
+
+                    $stockEnt->quantite_reservee = round((float) $stockEnt->quantite_reservee + $qte, 3);
+                    $stockEnt->save();
 
                     BonEnlevementDetail::create([
                         'bon_enlevement_id' => $bon->id,
                         'produit_id' => $produitId,
                         'quantite_commandee' => $qte,
                         'quantite_livree' => 0,
-                        'emplacement' => $emplacement,
+                        'emplacement' => $stockEnt->emplacement,
                     ]);
                 }
             }
@@ -246,7 +270,7 @@ class BonEnlevementController extends Controller
         $request->validate([
             'lignes' => 'required|array|min:1',
             'lignes.*.detail_id' => 'required|integer|exists:bon_enlevement_details,id',
-            'lignes.*.quantite_a_livrer' => 'required|integer|min:0',
+            'lignes.*.quantite_a_livrer' => 'required|numeric|min:0',
             'recepteur_nom' => 'nullable|string|max:150',
             'recepteur_telephone' => 'nullable|string|max:40',
             'chauffeur_immatriculation' => 'nullable|string|max:100',
@@ -275,7 +299,7 @@ class BonEnlevementController extends Controller
             }
 
             foreach ($request->lignes as $ligne) {
-                $qteLivrer = (int) $ligne['quantite_a_livrer'];
+                $qteLivrer = round((float) $ligne['quantite_a_livrer'], 3);
                 if ($qteLivrer <= 0) {
                     continue;
                 }
@@ -285,12 +309,13 @@ class BonEnlevementController extends Controller
                     ->lockForUpdate()
                     ->firstOrFail();
 
-                $reste = $detail->quantite_commandee - $detail->quantite_livree;
+                $reste = round((float) $detail->quantite_commandee - (float) $detail->quantite_livree, 3);
                 $nomProd = $detail->produit?->nom ?? ('Produit #' . $detail->produit_id);
 
-                if ($qteLivrer > $reste) {
+                if ($qteLivrer > ($reste + 0.0005)) {
                     throw new \Exception("Quantité à livrer ({$qteLivrer}) supérieure au reste à enlever ({$reste}) pour {$nomProd}.");
                 }
+                $qteLivrer = min($qteLivrer, $reste);
 
                 if (!$bon->stock_deja_deduit) {
                     $stock = Stock::where('produit_id', $detail->produit_id)
@@ -298,12 +323,16 @@ class BonEnlevementController extends Controller
                         ->lockForUpdate()
                         ->first();
 
-                    $dispo = $stock ? (int) $stock->quantite : 0;
-                    if (!$stock || $dispo < $qteLivrer) {
-                        throw new \Exception("Stock insuffisant dans l'entrepôt pour '{$nomProd}'. Disponible : {$dispo}, Demandé : {$qteLivrer}.");
+                    $physique = $stock ? (float) $stock->quantite : 0.0;
+                    if (!$stock || ($physique + 0.0005) < $qteLivrer) {
+                        throw new \Exception("Stock insuffisant dans l'entrepôt pour '{$nomProd}'. Disponible : {$physique}, Demandé : {$qteLivrer}.");
                     }
 
-                    $stock->quantite -= $qteLivrer;
+                    $stock->quantite = max(0, round($physique - $qteLivrer, 3));
+                    $stock->quantite_reservee = max(0, round((float) $stock->quantite_reservee - $qteLivrer, 3));
+                    if ((float) $stock->quantite_reserve > $stock->quantite) {
+                        $stock->quantite_reserve = $stock->quantite;
+                    }
                     $stock->save();
 
                     Inventaire::create([
@@ -320,12 +349,12 @@ class BonEnlevementController extends Controller
                     ]);
                 }
 
-                $detail->quantite_livree += $qteLivrer;
+                $detail->quantite_livree = round((float) $detail->quantite_livree + $qteLivrer, 3);
                 $detail->save();
             }
 
             $bon->load('details');
-            $toutLivre = $bon->details->every(fn ($d) => $d->quantite_livree >= $d->quantite_commandee);
+            $toutLivre = $bon->details->every(fn ($d) => ((float) $d->quantite_livree + 0.0005) >= (float) $d->quantite_commandee);
 
             $bon->statut = $toutLivre ? 'livre' : 'partiel';
             $bon->valide_par_user_id = $user->id;
@@ -383,14 +412,20 @@ class BonEnlevementController extends Controller
 
             if (!$bon->stock_deja_deduit) {
                 foreach ($bon->details as $detail) {
-                    if ($detail->quantite_livree > 0) {
-                        $stock = Stock::where('produit_id', $detail->produit_id)
-                            ->where('boutique_id', $bon->entrepot_id)
-                            ->lockForUpdate()
-                            ->first();
+                    $stock = Stock::where('produit_id', $detail->produit_id)
+                        ->where('boutique_id', $bon->entrepot_id)
+                        ->lockForUpdate()
+                        ->first();
 
+                    $resteNonLivre = max(0, round((float) $detail->quantite_commandee - (float) $detail->quantite_livree, 3));
+                    if ($stock && $resteNonLivre > 0) {
+                        $stock->quantite_reservee = max(0, round((float) $stock->quantite_reservee - $resteNonLivre, 3));
+                        $stock->save();
+                    }
+
+                    if ((float) $detail->quantite_livree > 0) {
                         if ($stock) {
-                            $stock->quantite += $detail->quantite_livree;
+                            $stock->quantite = round((float) $stock->quantite + (float) $detail->quantite_livree, 3);
                             $stock->save();
                         }
 
@@ -399,7 +434,7 @@ class BonEnlevementController extends Controller
                             'boutique_id' => $bon->entrepot_id,
                             'user_id' => $user->id,
                             'vente_id' => $bon->vente_id,
-                            'quantite' => $detail->quantite_livree,
+                            'quantite' => round((float) $detail->quantite_livree, 3),
                             'type' => 'ajout',
                             'prix_achat' => $stock ? ($stock->prix_achat ?? 0) : 0,
                             'prix_vente' => $stock ? ($stock->prix_vente ?? 0) : 0,
