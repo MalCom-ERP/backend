@@ -234,6 +234,37 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
             Route::get('/grand-livre', [\App\Http\Controllers\ComptabiliteController::class, 'grandLivre']);
             Route::get('/compte-resultat', [\App\Http\Controllers\ComptabiliteController::class, 'compteResultat']);
             Route::get('/bilan', [\App\Http\Controllers\ComptabiliteController::class, 'bilan']);
+
+            // Phase 3 Comptabilité Pro (Consolidation, Clôture, Trésorerie, Tiers, TVA, Immos, Paie, FEC)
+            Route::get('/sig', [\App\Http\Controllers\ComptaProController::class, 'sig']);
+            Route::get('/analytique-groupe', [\App\Http\Controllers\ComptaProController::class, 'analytiqueGroupe']);
+            Route::post('/ecritures/{id}/extourner', [\App\Http\Controllers\ComptaProController::class, 'extourner']);
+            Route::post('/ecritures/{id}/piece-jointe', [\App\Http\Controllers\ComptaProController::class, 'uploadPieceJointe']);
+            Route::get('/exercices', [\App\Http\Controllers\ComptaProController::class, 'exercicesIndex']);
+            Route::post('/exercices', [\App\Http\Controllers\ComptaProController::class, 'exerciceStore']);
+            Route::post('/exercices/{id}/verrouiller', [\App\Http\Controllers\ComptaProController::class, 'verrouillerExercice']);
+            Route::post('/exercices/{id}/cloturer', [\App\Http\Controllers\ComptaProController::class, 'cloturerExercice']);
+            Route::post('/tresorerie/virement-interne', [\App\Http\Controllers\ComptaProController::class, 'virementInterne']);
+            Route::get('/tresorerie/rapprochement', [\App\Http\Controllers\ComptaProController::class, 'rapprochementIndex']);
+            Route::post('/tresorerie/rapprocher', [\App\Http\Controllers\ComptaProController::class, 'rapprochementStore']);
+            Route::get('/tiers/lettrage', [\App\Http\Controllers\ComptaProController::class, 'lettrageIndex']);
+            Route::post('/tiers/lettrer', [\App\Http\Controllers\ComptaProController::class, 'lettrer']);
+            Route::post('/tiers/delettrer', [\App\Http\Controllers\ComptaProController::class, 'delettrer']);
+            Route::get('/tiers/balance-agee', [\App\Http\Controllers\ComptaProController::class, 'balanceAgeeTiers']);
+            Route::get('/tva/parametres', [\App\Http\Controllers\ComptaProController::class, 'getTvaParams']);
+            Route::put('/tva/parametres', [\App\Http\Controllers\ComptaProController::class, 'updateTvaParams']);
+            Route::get('/tva/declaration', [\App\Http\Controllers\ComptaProController::class, 'declarationTva']);
+            Route::post('/tva/centraliser', [\App\Http\Controllers\ComptaProController::class, 'centraliserTva']);
+            Route::get('/immobilisations', [\App\Http\Controllers\ComptaProController::class, 'immobilisationsIndex']);
+            Route::post('/immobilisations', [\App\Http\Controllers\ComptaProController::class, 'immobilisationStore']);
+            Route::post('/immobilisations/doter-exercice', [\App\Http\Controllers\ComptaProController::class, 'immobilisationsDoterExercice']);
+            Route::post('/immobilisations/{id}/dotation', [\App\Http\Controllers\ComptaProController::class, 'immobilisationDotation']);
+            Route::get('/salaires', [\App\Http\Controllers\ComptaProController::class, 'salairesIndex']);
+            Route::post('/salaires', [\App\Http\Controllers\ComptaProController::class, 'salaireStore']);
+            Route::post('/salaires/{id}/payer', [\App\Http\Controllers\ComptaProController::class, 'payerSalaire']);
+            Route::get('/exports/fec', [\App\Http\Controllers\ComptaProController::class, 'exportFec']);
+            Route::get('/exports/etats-csv', [\App\Http\Controllers\ComptaProController::class, 'exportEtatCsv']);
+            Route::get('/audit-logs', [\App\Http\Controllers\ComptaProController::class, 'auditLogs']);
         });
 
         // Sauvegarde de la Base de Données (Axe 5)

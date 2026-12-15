@@ -30,12 +30,17 @@ class Boutique extends Model
         'format_facture',
         'nature_id',
         'type_etablissement',
+        'tva_active',
+        'taux_tva',
+        'numero_nif',
         'date_expiration_licence'
     ];
 
     protected $casts = [
         'date_expiration_licence' => 'datetime',
         'is_active' => 'boolean',
+        'tva_active' => 'boolean',
+        'taux_tva' => 'float',
     ];
 
     /**

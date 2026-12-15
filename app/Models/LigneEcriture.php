@@ -17,11 +17,19 @@ class LigneEcriture extends Model
         'libelle',
         'debit',
         'credit',
+        'lettrage_code',
+        'lettree_at',
+        'rapprochee',
+        'rapprochee_at',
+        'reference_releve',
     ];
 
     protected $casts = [
         'debit' => 'float',
         'credit' => 'float',
+        'lettree_at' => 'datetime',
+        'rapprochee' => 'boolean',
+        'rapprochee_at' => 'datetime',
     ];
 
     public function ecriture()

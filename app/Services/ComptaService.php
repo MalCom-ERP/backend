@@ -2,9 +2,11 @@
 
 namespace App\Services;
 
+use App\Models\Boutique;
 use App\Models\CompteComptable;
 use App\Models\JournalComptable;
 use App\Models\EcritureComptable;
+use App\Models\ExerciceComptable;
 use App\Models\LigneEcriture;
 use App\Models\Vente;
 use App\Models\PaiementCredit;
@@ -34,6 +36,65 @@ class ComptaService
             app(\Database\Seeders\SyscohadaPlanComptableSeeder::class)->run();
         }
         self::$seededChecked = true;
+    }
+
+    /**
+     * Garantit l'existence d'un compte système OHADA requis pour les opérations avancées.
+     */
+    public function ensureCompteSystem(string $numero, string $libelle, int $classe, string $type, string $sensNormal = 'debit'): CompteComptable
+    {
+        $this->ensureSyscohadaSeeded();
+        return CompteComptable::firstOrCreate(
+            ['numero' => $numero, 'boutique_id' => null],
+            [
+                'libelle' => $libelle,
+                'classe' => $classe,
+                'type' => $type,
+                'sens_normal' => $sensNormal,
+                'is_system' => true,
+                'is_active' => true,
+            ]
+        );
+    }
+
+    /**
+     * Garantit l'existence d'un journal système (AN, PA, TR, etc.).
+     */
+    public function ensureJournalSystem(string $code, string $libelle): JournalComptable
+    {
+        $this->ensureSyscohadaSeeded();
+        return JournalComptable::firstOrCreate(
+            ['code' => strtoupper($code), 'boutique_id' => null],
+            ['libelle' => $libelle]
+        );
+    }
+
+    /**
+     * Vérifie que la date d'écriture ne tombe pas dans un exercice clôturé ou une période verrouillée.
+     */
+    public function assertDateNonVerrouillee(int $boutiqueId, string $date): void
+    {
+        $d = Carbon::parse($date)->format('Y-m-d');
+        $closed = ExerciceComptable::where('boutique_id', $boutiqueId)
+            ->where('statut', 'cloture')
+            ->where('date_debut', '<=', $d)
+            ->where('date_fin', '>=', $d)
+            ->first();
+
+        if ($closed) {
+            throw new \Exception("Période verrouillée : l'exercice {$closed->code} est clôturé.");
+        }
+
+        $locked = ExerciceComptable::where('boutique_id', $boutiqueId)
+            ->where('statut', 'ouvert')
+            ->whereNotNull('date_verrouillage')
+            ->where('date_verrouillage', '>=', $d)
+            ->where('date_debut', '<=', $d)
+            ->first();
+
+        if ($locked) {
+            throw new \Exception("Période verrouillée jusqu'au {$locked->date_verrouillage->format('d/m/Y')} sur l'exercice {$locked->code}.");
+        }
     }
 
     /**
@@ -231,6 +292,7 @@ class ComptaService
             $clean . '000',
         ]));
 
+        $compte = null;
         if ($boutiqueId) {
             $compte = CompteComptable::whereIn('numero', $exactCandidates)
                 ->where('boutique_id', $boutiqueId)
@@ -273,6 +335,7 @@ class ComptaService
     {
         $this->ensureSyscohadaSeeded();
         $journal = null;
+        $compte = null;
         if ($boutiqueId) {
             $journal = JournalComptable::where('code', $code)
                 ->where('boutique_id', $boutiqueId)
@@ -316,9 +379,25 @@ class ComptaService
         array $lignes,
         ?string $sourceType = null,
         ?int $sourceId = null,
-        ?int $userId = null
+        ?int $userId = null,
+        bool $bypassLock = false
     ): EcritureComptable {
+        if (!$bypassLock) {
+            $this->assertDateNonVerrouillee($boutiqueId, $date);
+        }
+
         $journal = $this->getJournal($journalCode, $boutiqueId);
+        if (!$journal) {
+            $defaults = [
+                'AN' => 'Journal des À-Nouveaux',
+                'PA' => 'Journal de Paie',
+                'TR' => 'Journal de Trésorerie / Virements Internes',
+                'OD' => 'Opérations Diverses',
+            ];
+            if (isset($defaults[strtoupper($journalCode)])) {
+                $journal = $this->ensureJournalSystem($journalCode, $defaults[strtoupper($journalCode)]);
+            }
+        }
         if (!$journal) {
             throw new \Exception("Journal comptable '{$journalCode}' introuvable.");
         }
@@ -354,9 +433,16 @@ class ComptaService
 
         $numeroPiece = $this->generateNumeroPiece($journalCode, $boutiqueId);
 
-        return DB::transaction(function () use ($boutiqueId, $journal, $date, $numeroPiece, $libelle, $sourceType, $sourceId, $userId, $lignes) {
+        $dateYmd = Carbon::parse($date)->format('Y-m-d');
+        $exercice = ExerciceComptable::where('boutique_id', $boutiqueId)
+            ->where('date_debut', '<=', $dateYmd)
+            ->where('date_fin', '>=', $dateYmd)
+            ->first();
+
+        return DB::transaction(function () use ($boutiqueId, $exercice, $journal, $date, $numeroPiece, $libelle, $sourceType, $sourceId, $userId, $lignes) {
             $ecriture = EcritureComptable::create([
                 'boutique_id' => $boutiqueId,
+                'exercice_id' => $exercice?->id,
                 'journal_id' => $journal->id,
                 'user_id' => $userId,
                 'date_ecriture' => $date,
@@ -415,6 +501,17 @@ class ComptaService
             $surplus = (float) ($vente->surplus ?? 0);
             $baseVente = max(0, $montant - $surplus);
 
+            $boutique = Boutique::find($vente->boutique_id);
+            $tvaActive = (bool) ($boutique?->tva_active ?? false);
+            $tauxTva = $tvaActive ? max(0, (float) ($boutique?->taux_tva ?? 0)) : 0.0;
+            $tvaMontant = ($tvaActive && $tauxTva > 0)
+                ? round($montant - ($montant / (1 + ($tauxTva / 100))), 2)
+                : 0.0;
+
+            if ($tvaMontant > 0) {
+                $this->ensureCompteSystem('4431', 'État, TVA facturée sur ventes', 4, 'passif', 'credit');
+            }
+
             $date = $vente->date_vente ? Carbon::parse($vente->date_vente)->format('Y-m-d') : date('Y-m-d');
             $libelle = "Vente #" . $vente->id . ($vente->client ? " - " . $vente->client->nom : "");
 
@@ -433,8 +530,58 @@ class ComptaService
                 );
             }
 
+            $appendVenteCreditLines = function (array &$lignes) use ($montant, $baseVente, $surplus, $tvaMontant, $tauxTva, $libelle) {
+                if ($tvaMontant > 0) {
+                    $htTotal = round($montant - $tvaMontant, 2);
+                    $htSurplus = ($surplus > 0 && $htTotal > $surplus) ? round($surplus / (1 + ($tauxTva / 100)), 2) : 0.0;
+                    $htBase = round($htTotal - $htSurplus, 2);
+                    if ($htBase > 0) {
+                        $lignes[] = [
+                            'numero' => '701',
+                            'debit' => 0,
+                            'credit' => $htBase,
+                            'libelle' => $libelle . " (HT)",
+                        ];
+                    }
+                    if ($htSurplus > 0) {
+                        $lignes[] = [
+                            'numero' => '7018',
+                            'debit' => 0,
+                            'credit' => $htSurplus,
+                            'libelle' => $libelle . " [Surplus HT]",
+                        ];
+                    }
+                    $lignes[] = [
+                        'numero' => '4431',
+                        'debit' => 0,
+                        'credit' => $tvaMontant,
+                        'libelle' => $libelle . " (TVA {$tauxTva}%)",
+                    ];
+                } elseif ($surplus > 0) {
+                    $lignes[] = [
+                        'numero' => '701',
+                        'debit' => 0,
+                        'credit' => $baseVente,
+                        'libelle' => $libelle . " (Prix de base)",
+                    ];
+                    $lignes[] = [
+                        'numero' => '7018',
+                        'debit' => 0,
+                        'credit' => $surplus,
+                        'libelle' => $libelle . " [Surplus: +" . number_format($surplus, 0, ',', ' ') . " FCFA]",
+                    ];
+                } else {
+                    $lignes[] = [
+                        'numero' => '701',
+                        'debit' => 0,
+                        'credit' => $montant,
+                        'libelle' => $libelle,
+                    ];
+                }
+            };
+
             if ($vente->type_paiement === 'credit') {
-                // Vente à crédit : Débit 411 (Client), Crédit 701 (Vente), Crédit 7018 (Surplus éventuel)
+                // Vente à crédit : Débit 411 (Client), Crédit 701 (+ 7018 / 4431 éventuels)
                 $lignes = [
                     [
                         'numero' => '411', // Clients
@@ -443,28 +590,7 @@ class ComptaService
                         'libelle' => $libelle . " (Créance)",
                     ],
                 ];
-
-                if ($surplus > 0) {
-                    $lignes[] = [
-                        'numero' => '701', // Ventes de marchandises
-                        'debit' => 0,
-                        'credit' => $baseVente,
-                        'libelle' => $libelle . " (Prix de base)",
-                    ];
-                    $lignes[] = [
-                        'numero' => '7018', // Surplus sur ventes
-                        'debit' => 0,
-                        'credit' => $surplus,
-                        'libelle' => $libelle . " [Surplus: +" . number_format($surplus, 0, ',', ' ') . " FCFA]",
-                    ];
-                } else {
-                    $lignes[] = [
-                        'numero' => '701', // Ventes de marchandises
-                        'debit' => 0,
-                        'credit' => $montant,
-                        'libelle' => $libelle,
-                    ];
-                }
+                $appendVenteCreditLines($lignes);
 
                 $this->createEcriture(
                     $vente->boutique_id,
@@ -510,7 +636,7 @@ class ComptaService
                     );
                 }
             } elseif ($vente->type_paiement !== 'proforma') {
-                // Vente au comptant (simple ou mixte) : Débit 571/558/521, Crédit 701 (Vente), Crédit 7018 (Surplus éventuel)
+                // Vente au comptant (simple ou mixte) : Débit 571/558x/521, Crédit 701 (+ 7018 / 4431 éventuels)
                 $dp = is_array($vente->details_paiement) ? $vente->details_paiement : null;
                 $lignes = $this->buildTreasuryLinesFromDetails(
                     $dp,
@@ -519,28 +645,7 @@ class ComptaService
                     $libelle,
                     'debit'
                 );
-
-                if ($surplus > 0) {
-                    $lignes[] = [
-                        'numero' => '701', // Ventes de marchandises
-                        'debit' => 0,
-                        'credit' => $baseVente,
-                        'libelle' => $libelle . " (Prix de base)",
-                    ];
-                    $lignes[] = [
-                        'numero' => '7018', // Surplus sur ventes
-                        'debit' => 0,
-                        'credit' => $surplus,
-                        'libelle' => $libelle . " [Surplus: +" . number_format($surplus, 0, ',', ' ') . " FCFA]",
-                    ];
-                } else {
-                    $lignes[] = [
-                        'numero' => '701', // Ventes de marchandises
-                        'debit' => 0,
-                        'credit' => $montant,
-                        'libelle' => $libelle,
-                    ];
-                }
+                $appendVenteCreditLines($lignes);
 
                 $this->createEcriture(
                     $vente->boutique_id,
@@ -1178,16 +1283,28 @@ class ComptaService
 
     /**
      * Générer la Balance Générale SYSCOHADA (6 colonnes : Cumul Débit, Cumul Crédit, Solde Débiteur, Solde Créditeur)
-     * Isolation multi-tenant stricte : seuls les mouvements de la boutique spécifiée sont agrégés.
+     * Supporte un établissement (int) ou un périmètre groupe (array) avec élimination optionnelle des comptes interco (185).
      */
-    public function getBalanceGenerale(int $boutiqueId, ?string $dateDebut = null, ?string $dateFin = null): array
+    public function getBalanceGenerale(int|array $boutiqueScope, ?string $dateDebut = null, ?string $dateFin = null, bool $eliminerInterco = false): array
     {
-        // 1. Agréger les mouvements strictement pour cette boutique et dans la période
+        $isArrayScope = is_array($boutiqueScope);
+        $ids = $isArrayScope
+            ? array_values(array_unique(array_filter(array_map('intval', $boutiqueScope))))
+            : [(int) $boutiqueScope];
+
+        if (empty($ids)) {
+            $ids = [0];
+        }
+
         $mouvementsQuery = DB::table('lignes_ecritures as l')
             ->join('ecritures_comptables as e', 'e.id', '=', 'l.ecriture_id')
-            ->where('e.boutique_id', '=', $boutiqueId)
+            ->join('comptes_comptables as c', 'c.id', '=', 'l.compte_id')
+            ->whereIn('e.boutique_id', $ids)
             ->where('e.statut', '=', 'validee');
 
+        if ($eliminerInterco) {
+            $mouvementsQuery->where('c.numero', 'not like', '185%');
+        }
         if ($dateDebut) {
             $mouvementsQuery->where('e.date_ecriture', '>=', $dateDebut);
         }
@@ -1195,23 +1312,18 @@ class ComptaService
             $mouvementsQuery->where('e.date_ecriture', '<=', $dateFin);
         }
 
-        $mouvements = $mouvementsQuery
+        $rows = $mouvementsQuery
             ->select(
-                'l.compte_id',
+                'c.numero',
+                DB::raw('MIN(c.id) as compte_id'),
+                DB::raw('MAX(c.libelle) as libelle'),
+                DB::raw('MAX(c.classe) as classe'),
+                DB::raw('MAX(c.type) as type'),
                 DB::raw('COALESCE(SUM(l.debit), 0) as total_debit'),
                 DB::raw('COALESCE(SUM(l.credit), 0) as total_credit')
             )
-            ->groupBy('l.compte_id')
-            ->get()
-            ->keyBy('compte_id');
-
-        // 2. Charger les comptes autorisés (système ou créés par la boutique)
-        $comptes = CompteComptable::where(function ($q) use ($boutiqueId) {
-                $q->whereNull('boutique_id')
-                  ->orWhere('boutique_id', $boutiqueId);
-            })
-            ->where('is_active', true)
-            ->orderBy('numero', 'asc')
+            ->groupBy('c.numero')
+            ->orderBy('c.numero', 'asc')
             ->get();
 
         $balance = [];
@@ -1220,10 +1332,9 @@ class ComptaService
         $sumSoldeDebiteur = 0;
         $sumSoldeCrediteur = 0;
 
-        foreach ($comptes as $c) {
-            $mvt = $mouvements->get($c->id);
-            $debit = $mvt ? (float) $mvt->total_debit : 0;
-            $credit = $mvt ? (float) $mvt->total_credit : 0;
+        foreach ($rows as $row) {
+            $debit = (float) $row->total_debit;
+            $credit = (float) $row->total_credit;
 
             if ($debit > 0 || $credit > 0) {
                 $diff = $debit - $credit;
@@ -1231,11 +1342,11 @@ class ComptaService
                 $soldeCrediteur = $diff < 0 ? abs($diff) : 0;
 
                 $balance[] = [
-                    'compte_id' => $c->id,
-                    'numero' => $c->numero,
-                    'libelle' => $c->libelle,
-                    'classe' => $c->classe,
-                    'type' => $c->type,
+                    'compte_id' => (int) $row->compte_id,
+                    'numero' => $row->numero,
+                    'libelle' => $row->libelle,
+                    'classe' => (int) $row->classe,
+                    'type' => $row->type,
                     'total_debit' => $debit,
                     'total_credit' => $credit,
                     'solde_debiteur' => $soldeDebiteur,
@@ -1261,49 +1372,79 @@ class ComptaService
             'periode' => [
                 'debut' => $dateDebut,
                 'fin' => $dateFin,
-            ]
+            ],
+            'scope' => $isArrayScope ? 'groupe' : 'boutique',
+            'eliminer_interco' => $eliminerInterco,
         ];
     }
 
     /**
      * Générer le Grand Livre SYSCOHADA (mouvements compte par compte avec solde progressif et report à nouveau)
      */
-    public function getGrandLivre(int $boutiqueId, ?string $dateDebut = null, ?string $dateFin = null, ?int $compteId = null): array
+    public function getGrandLivre(int|array $boutiqueScope, ?string $dateDebut = null, ?string $dateFin = null, ?int $compteId = null, bool $eliminerInterco = false): array
     {
-        $query = LigneEcriture::with(['ecriture.journal', 'compte'])
-            ->whereHas('ecriture', function ($q) use ($boutiqueId, $dateDebut, $dateFin) {
-                $q->where('boutique_id', $boutiqueId)
-                  ->where('statut', 'validee');
-                if ($dateDebut) $q->where('date_ecriture', '>=', $dateDebut);
-                if ($dateFin) $q->where('date_ecriture', '<=', $dateFin);
-            });
+        $isArrayScope = is_array($boutiqueScope);
+        $ids = $isArrayScope
+            ? array_values(array_unique(array_filter(array_map('intval', $boutiqueScope))))
+            : [(int) $boutiqueScope];
 
-        if ($compteId) {
-            $query->where('compte_id', $compteId);
+        if (empty($ids)) {
+            $ids = [0];
         }
 
-        $lignes = $query->join('ecritures_comptables', 'ecritures_comptables.id', '=', 'lignes_ecritures.ecriture_id')
-            ->orderBy('lignes_ecritures.compte_id')
+        $targetNumero = null;
+        if ($compteId) {
+            $refCompte = CompteComptable::find($compteId);
+            $targetNumero = $refCompte?->numero;
+        }
+
+        $query = LigneEcriture::with(['ecriture.journal', 'ecriture.boutique:id,nom', 'compte'])
+            ->join('ecritures_comptables', 'ecritures_comptables.id', '=', 'lignes_ecritures.ecriture_id')
+            ->join('comptes_comptables', 'comptes_comptables.id', '=', 'lignes_ecritures.compte_id')
+            ->whereIn('ecritures_comptables.boutique_id', $ids)
+            ->where('ecritures_comptables.statut', 'validee');
+
+        if ($dateDebut) {
+            $query->where('ecritures_comptables.date_ecriture', '>=', $dateDebut);
+        }
+        if ($dateFin) {
+            $query->where('ecritures_comptables.date_ecriture', '<=', $dateFin);
+        }
+        if ($eliminerInterco) {
+            $query->where('comptes_comptables.numero', 'not like', '185%');
+        }
+        if ($targetNumero) {
+            $query->where('comptes_comptables.numero', $targetNumero);
+        } elseif ($compteId) {
+            $query->where('lignes_ecritures.compte_id', $compteId);
+        }
+
+        $lignes = $query
+            ->orderBy('comptes_comptables.numero', 'asc')
             ->orderBy('ecritures_comptables.date_ecriture', 'asc')
             ->orderBy('ecritures_comptables.id', 'asc')
             ->select('lignes_ecritures.*')
             ->get();
 
         $grandLivre = [];
-        $grouped = $lignes->groupBy('compte_id');
+        $grouped = $lignes->groupBy(fn ($m) => $m->compte?->numero ?? ('#' . $m->compte_id));
 
-        foreach ($grouped as $cId => $mouvements) {
+        foreach ($grouped as $numero => $mouvements) {
             $compte = $mouvements->first()->compte;
+            if (!$compte) {
+                continue;
+            }
 
             // Calcul du Solde Initial / Report à nouveau si un filtre date_debut est appliqué
             $soldeInitial = 0;
             if ($dateDebut) {
                 $mvtAvant = DB::table('lignes_ecritures as l')
                     ->join('ecritures_comptables as e', 'e.id', '=', 'l.ecriture_id')
-                    ->where('e.boutique_id', '=', $boutiqueId)
+                    ->join('comptes_comptables as c', 'c.id', '=', 'l.compte_id')
+                    ->whereIn('e.boutique_id', $ids)
                     ->where('e.statut', '=', 'validee')
                     ->where('e.date_ecriture', '<', $dateDebut)
-                    ->where('l.compte_id', '=', $cId)
+                    ->where('c.numero', '=', $compte->numero)
                     ->select(
                         DB::raw('COALESCE(SUM(l.debit), 0) as total_deb'),
                         DB::raw('COALESCE(SUM(l.credit), 0) as total_cred')
@@ -1337,13 +1478,16 @@ class ComptaService
                 $solde += ($debit - $credit);
 
                 $dateEcr = $m->ecriture->date_ecriture ? Carbon::parse($m->ecriture->date_ecriture)->format('Y-m-d') : date('Y-m-d');
+                $etabSuffix = ($isArrayScope && $m->ecriture->boutique) ? ' [' . $m->ecriture->boutique->nom . ']' : '';
 
                 $mouvementsArray[] = [
                     'id' => $m->id,
                     'date' => $dateEcr,
                     'numero_piece' => $m->ecriture->numero_piece,
                     'journal' => $m->ecriture->journal->code ?? 'OD',
-                    'libelle' => $m->libelle ?: $m->ecriture->libelle,
+                    'libelle' => ($m->libelle ?: $m->ecriture->libelle) . $etabSuffix,
+                    'lettrage_code' => $m->lettrage_code,
+                    'rapprochee' => (bool) $m->rapprochee,
                     'debit' => $debit,
                     'credit' => $credit,
                     'solde_progressif' => $solde,
@@ -1369,11 +1513,99 @@ class ComptaService
     }
 
     /**
-     * Générer le Compte de Résultat SYSCOHADA (Produits - Charges = Résultat Net)
+     * Calcul des Soldes Intermédiaires de Gestion (SIG) SYSCOHADA à partir de la Balance.
      */
-    public function getCompteResultat(int $boutiqueId, ?string $dateDebut = null, ?string $dateFin = null): array
+    public function computeSigFromBalance(array $balance): array
     {
-        $balance = $this->getBalanceGenerale($boutiqueId, $dateDebut, $dateFin);
+        $ventesMarchandises = 0.0; // 701
+        $autresVentes = 0.0; // 70x != 701
+        $achatsMarchandises = 0.0; // 601, 611
+        $variationStocks = 0.0; // 603 (solde débiteur - créditeur)
+        $autresAchatsServices = 0.0; // 60x(!601,603), 61x(!611), 62x, 63x
+        $impotsTaxes = 0.0; // 64x
+        $autresProduitsExpl = 0.0; // 71x-75x, 781
+        $autresChargesExpl = 0.0; // 65x
+        $chargesPersonnel = 0.0; // 66x
+        $dotationsAmort = 0.0; // 68x, 69x
+        $produitsFinanciers = 0.0; // 77x
+        $chargesFinancieres = 0.0; // 67x
+        $produitsHao = 0.0; // 82, 84, 86, 88
+        $chargesHao = 0.0; // 81, 83, 85, 87, 89
+
+        foreach ($balance['comptes'] ?? [] as $c) {
+            $num = (string) ($c['numero'] ?? '');
+            $soldeCred = (float) ($c['solde_crediteur'] ?? 0) - (float) ($c['solde_debiteur'] ?? 0);
+            $soldeDeb = -$soldeCred;
+
+            if (str_starts_with($num, '701')) {
+                $ventesMarchandises += $soldeCred;
+            } elseif (str_starts_with($num, '70')) {
+                $autresVentes += $soldeCred;
+            } elseif (str_starts_with($num, '601') || str_starts_with($num, '611')) {
+                $achatsMarchandises += $soldeDeb;
+            } elseif (str_starts_with($num, '603')) {
+                $variationStocks += $soldeDeb;
+            } elseif (str_starts_with($num, '60') || str_starts_with($num, '61') || str_starts_with($num, '62') || str_starts_with($num, '63')) {
+                $autresAchatsServices += $soldeDeb;
+            } elseif (str_starts_with($num, '64')) {
+                $impotsTaxes += $soldeDeb;
+            } elseif (str_starts_with($num, '65')) {
+                $autresChargesExpl += $soldeDeb;
+            } elseif (str_starts_with($num, '66')) {
+                $chargesPersonnel += $soldeDeb;
+            } elseif (str_starts_with($num, '68') || str_starts_with($num, '69')) {
+                $dotationsAmort += $soldeDeb;
+            } elseif (str_starts_with($num, '77')) {
+                $produitsFinanciers += $soldeCred;
+            } elseif (str_starts_with($num, '67')) {
+                $chargesFinancieres += $soldeDeb;
+            } elseif (preg_match('/^7[1-689]/', $num)) {
+                $autresProduitsExpl += $soldeCred;
+            } elseif (preg_match('/^8[2468]/', $num)) {
+                $produitsHao += $soldeCred;
+            } elseif (preg_match('/^8[13579]/', $num)) {
+                $chargesHao += $soldeDeb;
+            }
+        }
+
+        $caTotal = round($ventesMarchandises + $autresVentes, 2);
+        $coutAchatMarchandisesVendues = round($achatsMarchandises + $variationStocks, 2);
+        $margeCommerciale = round($ventesMarchandises - $coutAchatMarchandisesVendues, 2);
+        $valeurAjoutee = round($margeCommerciale + $autresVentes + $autresProduitsExpl - $autresAchatsServices - $impotsTaxes - $autresChargesExpl, 2);
+        $ebe = round($valeurAjoutee - $chargesPersonnel, 2);
+        $resultatExploitation = round($ebe - $dotationsAmort, 2);
+        $resultatFinancier = round($produitsFinanciers - $chargesFinancieres, 2);
+        $resultatActivitesOrdinaires = round($resultatExploitation + $resultatFinancier, 2);
+        $resultatHao = round($produitsHao - $chargesHao, 2);
+        $resultatNet = round($resultatActivitesOrdinaires + $resultatHao, 2);
+
+        return [
+            'chiffre_affaires' => $caTotal,
+            'ventes_marchandises' => round($ventesMarchandises, 2),
+            'cout_achat_marchandises_vendues' => $coutAchatMarchandisesVendues,
+            'marge_commerciale' => $margeCommerciale,
+            'taux_marge_commerciale' => $ventesMarchandises > 0 ? round(($margeCommerciale / $ventesMarchandises) * 100, 2) : 0,
+            'consommations_intermediaires' => round($autresAchatsServices + $impotsTaxes + $autresChargesExpl, 2),
+            'valeur_ajoutee' => $valeurAjoutee,
+            'charges_personnel' => round($chargesPersonnel, 2),
+            'ebe' => $ebe,
+            'taux_ebe' => $caTotal > 0 ? round(($ebe / $caTotal) * 100, 2) : 0,
+            'dotations_amortissements' => round($dotationsAmort, 2),
+            'resultat_exploitation' => $resultatExploitation,
+            'resultat_financier' => $resultatFinancier,
+            'resultat_activites_ordinaires' => $resultatActivitesOrdinaires,
+            'resultat_hao' => $resultatHao,
+            'resultat_net' => $resultatNet,
+            'taux_marge_nette' => $caTotal > 0 ? round(($resultatNet / $caTotal) * 100, 2) : 0,
+        ];
+    }
+
+    /**
+     * Générer le Compte de Résultat SYSCOHADA (Produits Classe 7 - Charges Classe 6 + SIG)
+     */
+    public function getCompteResultat(int|array $boutiqueScope, ?string $dateDebut = null, ?string $dateFin = null, bool $eliminerInterco = false): array
+    {
+        $balance = $this->getBalanceGenerale($boutiqueScope, $dateDebut, $dateFin, $eliminerInterco);
 
         $charges = [];
         $produits = [];
@@ -1383,7 +1615,7 @@ class ComptaService
         foreach ($balance['comptes'] as $c) {
             if ($c['classe'] == 6) { // Charges
                 $montant = $c['solde_debiteur'] - $c['solde_crediteur'];
-                if ($montant > 0) {
+                if ($montant != 0) {
                     $charges[] = [
                         'numero' => $c['numero'],
                         'libelle' => $c['libelle'],
@@ -1393,7 +1625,7 @@ class ComptaService
                 }
             } elseif ($c['classe'] == 7) { // Produits
                 $montant = $c['solde_crediteur'] - $c['solde_debiteur'];
-                if ($montant > 0) {
+                if ($montant != 0) {
                     $produits[] = [
                         'numero' => $c['numero'],
                         'libelle' => $c['libelle'],
@@ -1405,6 +1637,7 @@ class ComptaService
         }
 
         $resultatNet = $totalProduits - $totalCharges;
+        $sig = $this->computeSigFromBalance($balance);
 
         return [
             'periode' => [
@@ -1417,16 +1650,21 @@ class ComptaService
             'total_produits' => $totalProduits,
             'resultat_net' => $resultatNet,
             'statut_resultat' => $resultatNet >= 0 ? 'Bénéfice' : 'Perte',
+            'sig' => $sig,
         ];
     }
 
     /**
      * Récupérer la liste des écritures pour le journal général avec filtres
      */
-    public function getJournalEcritures(int $boutiqueId, ?int $journalId = null, ?string $dateDebut = null, ?string $dateFin = null, ?string $search = null)
+    public function getJournalEcritures(int|array $boutiqueScope, ?int $journalId = null, ?string $dateDebut = null, ?string $dateFin = null, ?string $search = null)
     {
-        $query = EcritureComptable::with(['journal', 'lignes.compte', 'user'])
-            ->where('boutique_id', $boutiqueId);
+        $ids = is_array($boutiqueScope)
+            ? array_values(array_unique(array_filter(array_map('intval', $boutiqueScope))))
+            : [(int) $boutiqueScope];
+
+        $query = EcritureComptable::with(['journal', 'lignes.compte', 'user', 'boutique:id,nom'])
+            ->whereIn('boutique_id', !empty($ids) ? $ids : [0]);
 
         if ($journalId) {
             $query->where('journal_id', $journalId);
@@ -1455,10 +1693,10 @@ class ComptaService
     /**
      * Générer le Bilan Comptable SYSCOHADA (Actif / Passif)
      */
-    public function getBilan(int $boutiqueId, ?string $dateDebut = null, ?string $dateFin = null): array
+    public function getBilan(int|array $boutiqueScope, ?string $dateDebut = null, ?string $dateFin = null, bool $eliminerInterco = false): array
     {
-        $balance = $this->getBalanceGenerale($boutiqueId, $dateDebut, $dateFin);
-        $compteResultat = $this->getCompteResultat($boutiqueId, $dateDebut, $dateFin);
+        $balance = $this->getBalanceGenerale($boutiqueScope, $dateDebut, $dateFin, $eliminerInterco);
+        $compteResultat = $this->getCompteResultat($boutiqueScope, $dateDebut, $dateFin, $eliminerInterco);
 
         $actifImmobilise = [];
         $actifCirculant = [];

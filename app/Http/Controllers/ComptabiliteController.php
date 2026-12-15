@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
+use App\Models\Boutique;
 use App\Models\CompteComptable;
 use App\Models\JournalComptable;
 use App\Models\EcritureComptable;
@@ -16,6 +17,24 @@ class ComptabiliteController extends Controller
     public function __construct(ComptaService $comptaService)
     {
         $this->comptaService = $comptaService;
+    }
+
+    /**
+     * Résout le périmètre comptable demandé : 'boutique' (actif) ou 'groupe' (consolidé).
+     */
+    protected function resolveComptaScope(Request $request): array
+    {
+        $boutiqueId = (int) $this->getBoutiqueId();
+        $scope = $request->input('scope', 'boutique');
+        $eliminerInterco = $request->boolean('eliminer_interco', true);
+
+        if ($scope === 'groupe' && $boutiqueId) {
+            $b = Boutique::find($boutiqueId);
+            $ids = $b ? $b->getRootBoutique()->getGroupBoutiqueIds() : [$boutiqueId];
+            return ['scope' => $ids, 'is_groupe' => true, 'eliminer_interco' => $eliminerInterco, 'boutique_id' => $boutiqueId];
+        }
+
+        return ['scope' => $boutiqueId, 'is_groupe' => false, 'eliminer_interco' => false, 'boutique_id' => $boutiqueId];
     }
 
     /**
@@ -148,13 +167,17 @@ class ComptabiliteController extends Controller
      */
     public function ecritures(Request $request)
     {
-        $boutiqueId = $this->getBoutiqueId();
-        if (!$boutiqueId) {
+        $resolved = $this->resolveComptaScope($request);
+        if (!$resolved['boutique_id']) {
             return response()->json(['message' => 'Boutique non identifiée.'], 400);
         }
 
-        $query = EcritureComptable::with(['journal', 'lignes.compte', 'user'])
-            ->where('boutique_id', $boutiqueId);
+        $query = EcritureComptable::with(['journal', 'lignes.compte', 'user', 'boutique:id,nom']);
+        if ($resolved['is_groupe']) {
+            $query->whereIn('boutique_id', $resolved['scope']);
+        } else {
+            $query->where('boutique_id', $resolved['boutique_id']);
+        }
 
         if ($request->has('journal_id') && $request->journal_id) {
             $query->where('journal_id', $request->journal_id);
@@ -233,15 +256,15 @@ class ComptabiliteController extends Controller
      */
     public function balance(Request $request)
     {
-        $boutiqueId = $this->getBoutiqueId();
-        if (!$boutiqueId) {
+        $resolved = $this->resolveComptaScope($request);
+        if (!$resolved['boutique_id']) {
             return response()->json(['message' => 'Boutique non identifiée.'], 400);
         }
 
         $dateDebut = $request->input('date_debut');
         $dateFin = $request->input('date_fin');
 
-        $balance = $this->comptaService->getBalanceGenerale($boutiqueId, $dateDebut, $dateFin);
+        $balance = $this->comptaService->getBalanceGenerale($resolved['scope'], $dateDebut, $dateFin, $resolved['eliminer_interco']);
 
         return response()->json($balance, 200);
     }
@@ -251,34 +274,34 @@ class ComptabiliteController extends Controller
      */
     public function grandLivre(Request $request)
     {
-        $boutiqueId = $this->getBoutiqueId();
-        if (!$boutiqueId) {
+        $resolved = $this->resolveComptaScope($request);
+        if (!$resolved['boutique_id']) {
             return response()->json(['message' => 'Boutique non identifiée.'], 400);
         }
 
         $dateDebut = $request->input('date_debut');
         $dateFin = $request->input('date_fin');
-        $compteId = $request->input('compte_id');
+        $compteId = $request->input('compte_id') ? (int) $request->input('compte_id') : null;
 
-        $grandLivre = $this->comptaService->getGrandLivre($boutiqueId, $dateDebut, $dateFin, $compteId);
+        $grandLivre = $this->comptaService->getGrandLivre($resolved['scope'], $dateDebut, $dateFin, $compteId, $resolved['eliminer_interco']);
 
         return response()->json($grandLivre, 200);
     }
 
     /**
-     * Compte de Résultat SYSCOHADA (Produits Classe 7 - Charges Classe 6)
+     * Compte de Résultat SYSCOHADA (Produits Classe 7 - Charges Classe 6 + SIG)
      */
     public function compteResultat(Request $request)
     {
-        $boutiqueId = $this->getBoutiqueId();
-        if (!$boutiqueId) {
+        $resolved = $this->resolveComptaScope($request);
+        if (!$resolved['boutique_id']) {
             return response()->json(['message' => 'Boutique non identifiée.'], 400);
         }
 
         $dateDebut = $request->input('date_debut');
         $dateFin = $request->input('date_fin');
 
-        $resultat = $this->comptaService->getCompteResultat($boutiqueId, $dateDebut, $dateFin);
+        $resultat = $this->comptaService->getCompteResultat($resolved['scope'], $dateDebut, $dateFin, $resolved['eliminer_interco']);
 
         return response()->json($resultat, 200);
     }
@@ -288,15 +311,15 @@ class ComptabiliteController extends Controller
      */
     public function bilan(Request $request)
     {
-        $boutiqueId = $this->getBoutiqueId();
-        if (!$boutiqueId) {
+        $resolved = $this->resolveComptaScope($request);
+        if (!$resolved['boutique_id']) {
             return response()->json(['message' => 'Boutique non identifiée.'], 400);
         }
 
         $dateDebut = $request->input('date_debut');
         $dateFin = $request->input('date_fin');
 
-        $bilan = $this->comptaService->getBilan($boutiqueId, $dateDebut, $dateFin);
+        $bilan = $this->comptaService->getBilan($resolved['scope'], $dateDebut, $dateFin, $resolved['eliminer_interco']);
 
         return response()->json($bilan, 200);
     }

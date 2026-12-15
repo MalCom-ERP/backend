@@ -13,6 +13,7 @@ class EcritureComptable extends Model
 
     protected $fillable = [
         'boutique_id',
+        'exercice_id',
         'journal_id',
         'user_id',
         'date_ecriture',
@@ -21,10 +22,14 @@ class EcritureComptable extends Model
         'source_type',
         'source_id',
         'statut',
+        'piece_jointe_path',
+        'est_extournee',
+        'extourne_de_id',
     ];
 
     protected $casts = [
         'date_ecriture' => 'date',
+        'est_extournee' => 'boolean',
     ];
 
     public function boutique()
