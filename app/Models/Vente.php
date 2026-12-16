@@ -13,6 +13,7 @@ class Vente extends Model
     protected $guarded = [];
     protected $casts = [
         'date_vente' => 'date:Y-m-d',
+        'date_echeance' => 'date:Y-m-d',
         'montant_total' => 'float',
         'montant_avance' => 'float',
         'montant_restant' => 'float',

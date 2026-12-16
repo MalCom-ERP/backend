@@ -1939,6 +1939,16 @@ class VenteController extends Controller
     {
         $montantTotal = max(0, (float) ($vente->montant_total ?? 0));
 
+        $rawEcheance = $input['date_echeance'] ?? null;
+        $dateEcheance = null;
+        if (is_string($rawEcheance) && trim($rawEcheance) !== '') {
+            try {
+                $dateEcheance = \Carbon\Carbon::parse(trim($rawEcheance))->format('Y-m-d');
+            } catch (\Throwable $e) {
+                $dateEcheance = null;
+            }
+        }
+
         if ($isProforma) {
             $vente->type_paiement = 'proforma';
             $vente->moyen_paiement = 'proforma';
@@ -1949,6 +1959,7 @@ class VenteController extends Controller
             $vente->montant_restant = $montantTotal;
             $vente->details_paiement = null;
             $vente->reference_paiement = null;
+            $vente->date_echeance = null;
             return;
         }
 
@@ -1991,6 +2002,7 @@ class VenteController extends Controller
                 $vente->monnaie_rendue = $monnaieRendue;
                 $vente->montant_avance = 0;
                 $vente->montant_restant = 0;
+                $vente->date_echeance = null;
             } else {
                 $reliquatCredit = round($montantTotal - $totalEncaisseBrut, 2);
                 $dp['credit'] = $reliquatCredit;
@@ -2001,6 +2013,7 @@ class VenteController extends Controller
                 $vente->monnaie_rendue = 0;
                 $vente->montant_avance = $totalEncaisseBrut;
                 $vente->montant_restant = $reliquatCredit;
+                $vente->date_echeance = $dateEcheance;
             }
 
             $vente->details_paiement = $dp;
@@ -2018,6 +2031,7 @@ class VenteController extends Controller
         $vente->montant_restant = ($normalizedType === 'credit')
             ? max(0, round($montantTotal - $vente->montant_avance, 2))
             : 0;
+        $vente->date_echeance = ($normalizedType === 'credit') ? $dateEcheance : null;
     }
 
     /**
