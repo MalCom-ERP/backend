@@ -4,6 +4,8 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
+    <meta name="googlebot" content="noindex, nofollow, noarchive, nosnippet">
     <link rel="icon" type="image/svg+xml" href="{{ asset('img/icone_droite.svg') }}">
     <link rel="alternate icon" href="{{ asset('favicon.ico') }}">
     <title>@yield('title', 'Console') · MalCom SuperAdmin</title>
@@ -256,6 +258,9 @@
                 </a>
                 <a href="{{ route('admin.diagnostics.index') }}" class="nav-link {{ request()->routeIs('admin.diagnostics.*') ? 'active' : '' }}">
                     <i class="bi bi-activity text-base"></i><span>Diagnostic &amp; erreurs</span>
+                </a>
+                <a href="{{ route('admin.security.index') }}" class="nav-link {{ request()->routeIs('admin.security.*') ? 'active' : '' }}">
+                    <i class="bi bi-shield-lock-fill text-base"></i><span>Sécurité &amp; navigateurs</span>
                 </a>
             </nav>
 

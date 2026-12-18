@@ -19,6 +19,26 @@ $app = Application::configure(basePath: dirname(__DIR__))
             'role' => \App\Http\Middleware\CheckRole::class,
             'detect.nature' => \App\Http\Middleware\DetectShopNature::class,
             'superadmin' => \App\Http\Middleware\EnsureSuperAdmin::class,
+            'admin.noindex' => \App\Http\Middleware\AdminNoIndexHeaders::class,
+            'admin.trusted.browser' => \App\Http\Middleware\EnsureTrustedAdminBrowser::class,
+        ]);
+
+        // Garantir que la vérification navigateur et les en-têtes noindex s'exécutent
+        // après les cookies/session mais avant l'authentification (/loginAdmin / auth).
+        $middleware->priority([
+            \Illuminate\Foundation\Http\Middleware\HandlePrecognitiveRequests::class,
+            \Illuminate\Cookie\Middleware\EncryptCookies::class,
+            \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class,
+            \Illuminate\Session\Middleware\StartSession::class,
+            \Illuminate\View\Middleware\ShareErrorsFromSession::class,
+            \App\Http\Middleware\AdminNoIndexHeaders::class,
+            \App\Http\Middleware\EnsureTrustedAdminBrowser::class,
+            \Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests::class,
+            \Illuminate\Routing\Middleware\ThrottleRequests::class,
+            \Illuminate\Routing\Middleware\ThrottleRequestsWithRedis::class,
+            \Illuminate\Contracts\Session\Middleware\AuthenticatesSessions::class,
+            \Illuminate\Routing\Middleware\SubstituteBindings::class,
+            \Illuminate\Auth\Middleware\Authorize::class,
         ]);
         
         $middleware->appendToGroup('api', [

@@ -4,6 +4,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
+    <meta name="googlebot" content="noindex, nofollow, noarchive, nosnippet">
     <title>Connexion SuperAdmin · MalCom</title>
     <link rel="icon" type="image/svg+xml" href="{{ asset('img/icone_droite.svg') }}">
     <link rel="alternate icon" href="{{ asset('favicon.ico') }}">
