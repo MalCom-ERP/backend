@@ -336,8 +336,23 @@ class BackupController extends Controller
             'stocks' => fn() => Schema::hasTable('stocks')
                 ? DB::table('stocks')->whereIn('boutique_id', $boutiqueIds)->get()
                 : collect(),
-            'clients' => fn() => (Schema::hasTable('clients') && !empty($clientIds))
-                ? DB::table('clients')->whereIn('id', $clientIds)->get()
+            'clients' => fn() => Schema::hasTable('clients')
+                ? DB::table('clients')
+                    ->where(function ($q) use ($clientIds, $boutiqueIds) {
+                        $hasFilter = false;
+                        if (!empty($clientIds)) {
+                            $q->whereIn('id', $clientIds);
+                            $hasFilter = true;
+                        }
+                        if (Schema::hasColumn('clients', 'boutique_id') && !empty($boutiqueIds)) {
+                            $q->orWhereIn('boutique_id', $boutiqueIds);
+                            $hasFilter = true;
+                        }
+                        if (!$hasFilter) {
+                            $q->whereRaw('1 = 0');
+                        }
+                    })
+                    ->get()
                 : collect(),
             'ventes' => fn() => Schema::hasTable('ventes')
                 ? DB::table('ventes')->whereIn('boutique_id', $boutiqueIds)->get()

@@ -1291,17 +1291,44 @@ class VenteController extends Controller
         return response()->json($ventes, 200);
     }
 
-    private function resolveOrCreateClient(array $data): int
+    private function resolveOrCreateClient(array $data, ?int $boutiqueId = null): int
     {
+        $boutiqueId = $boutiqueId ?: ($this->getBoutiqueId() ? (int) $this->getBoutiqueId() : null);
         $client_nom = strtoupper(trim((string) ($data['client_nom'] ?? '')));
         $client_numero = !empty($data['client_numero']) ? trim((string) $data['client_numero']) : null;
         $adresse = !empty($data['adresse']) ? trim((string) $data['adresse']) : null;
 
+        $scopedClientQuery = function () use ($boutiqueId) {
+            return Client::whereRaw("UPPER(TRIM(COALESCE(nom, ''))) <> 'ANONYME'")
+                ->when($boutiqueId, function ($q) use ($boutiqueId) {
+                    $q->where(function ($sub) use ($boutiqueId) {
+                        $sub->where('boutique_id', $boutiqueId)
+                            ->orWhere(function ($legacy) use ($boutiqueId) {
+                                $legacy->whereNull('boutique_id')
+                                       ->whereHas('ventes', fn ($vq) => $vq->where('boutique_id', $boutiqueId));
+                            });
+                    });
+                });
+        };
+
         if (!empty($data['client_id']) && is_numeric($data['client_id']) && (int) $data['client_id'] > 0) {
             $client = Client::find((int) $data['client_id']);
-            if ($client) {
+            $belongsToBoutique = $client && (
+                !$boutiqueId
+                || (int) $client->boutique_id === (int) $boutiqueId
+                || strtoupper(trim((string) $client->nom)) === 'ANONYME'
+                || (
+                    is_null($client->boutique_id)
+                    && !Vente::where('client_id', $client->id)->where('boutique_id', '!=', $boutiqueId)->exists()
+                )
+            );
+            if ($belongsToBoutique) {
+                if (is_null($client->boutique_id) && strtoupper(trim((string) $client->nom)) !== 'ANONYME' && $boutiqueId) {
+                    $client->boutique_id = $boutiqueId;
+                }
                 if ($client_numero && empty($client->telephone)) {
-                    $phoneUsed = Client::where('telephone', $client_numero)
+                    $phoneUsed = $scopedClientQuery()
+                        ->where('telephone', $client_numero)
                         ->where('id', '!=', $client->id)
                         ->exists();
                     if (!$phoneUsed) {
@@ -1324,15 +1351,16 @@ class VenteController extends Controller
 
         $client = null;
         if ($client_numero) {
-            $client = Client::where('telephone', $client_numero)->first();
+            $client = $scopedClientQuery()->where('telephone', $client_numero)->first();
         }
         if (!$client) {
-            $client = Client::whereRaw('UPPER(TRIM(nom)) = ?', [$client_nom])->first();
+            $client = $scopedClientQuery()->whereRaw('UPPER(TRIM(nom)) = ?', [$client_nom])->first();
         }
 
         if ($client) {
             if ($client_numero && empty($client->telephone)) {
-                $phoneUsed = Client::where('telephone', $client_numero)
+                $phoneUsed = $scopedClientQuery()
+                    ->where('telephone', $client_numero)
                     ->where('id', '!=', $client->id)
                     ->exists();
                 if (!$phoneUsed) {
@@ -1349,6 +1377,7 @@ class VenteController extends Controller
         }
 
         $client = Client::create([
+            'boutique_id' => $boutiqueId,
             'nom' => $client_nom,
             'telephone' => $client_numero,
             'adresse' => $adresse,
@@ -1392,7 +1421,7 @@ class VenteController extends Controller
 
         DB::beginTransaction();
         try {
-            $client_id = $this->resolveOrCreateClient($request->all());
+            $client_id = $this->resolveOrCreateClient($request->all(), (int) $boutique_id);
 
             $vente = new Vente();
             $vente->client_id = $client_id;
@@ -1680,7 +1709,7 @@ class VenteController extends Controller
                 // Traiter chaque vente dans une transaction individuelle
                 DB::beginTransaction();
 
-                $client_id = $this->resolveOrCreateClient($vData);
+                $client_id = $this->resolveOrCreateClient($vData, (int) $boutique_id);
 
                 $vente = new Vente();
                 $vente->client_id = $client_id;

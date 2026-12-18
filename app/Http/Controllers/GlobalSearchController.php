@@ -126,8 +126,14 @@ class GlobalSearchController extends Controller
                     $clientBuilder->where('nom', '<>', 'ANONYME');
                 }
 
-                $clientBuilder->whereHas('ventes', function ($q) use ($boutiqueId) {
-                    $q->where('boutique_id', $boutiqueId);
+                $clientBuilder->where(function ($q) use ($boutiqueId) {
+                    $q->where('clients.boutique_id', $boutiqueId)
+                      ->orWhere(function ($legacy) use ($boutiqueId) {
+                          $legacy->whereNull('clients.boutique_id')
+                                 ->whereHas('ventes', function ($vq) use ($boutiqueId) {
+                                     $vq->where('boutique_id', $boutiqueId);
+                                 });
+                      });
                 });
 
                 $clientBuilder->withSum(['ventes as total_dette' => function ($q) use ($boutiqueId) {

@@ -9,6 +9,16 @@ class Client extends Model
 {
     use HasFactory;
     protected $guarded = [];
+
+    protected $casts = [
+        'boutique_id' => 'integer',
+    ];
+
+    public function boutique()
+    {
+        return $this->belongsTo(Boutique::class);
+    }
+
     public function factures()
     {
         return $this->hasMany(Facture::class);

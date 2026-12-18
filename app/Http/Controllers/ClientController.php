@@ -4,8 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Models\Boutique;
 use App\Models\Client;
+use App\Models\Facture;
 use App\Models\PaiementCredit;
 use App\Models\Vente;
+use App\Services\BoutiqueCacheService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -13,6 +15,23 @@ use Illuminate\Support\Facades\DB;
 
 class ClientController extends Controller
 {
+    /**
+     * Restreint les clients au périmètre strict de la boutique active
+     * (clients rattachés par boutique_id, ou anciens enregistrements sans boutique_id ayant acheté ici).
+     */
+    private function scopeToBoutique($query, int $boutiqueId)
+    {
+        return $query->where(function ($q) use ($boutiqueId) {
+            $q->where('clients.boutique_id', $boutiqueId)
+              ->orWhere(function ($legacy) use ($boutiqueId) {
+                  $legacy->whereNull('clients.boutique_id')
+                         ->whereHas('ventes', function ($vq) use ($boutiqueId) {
+                             $vq->where('boutique_id', $boutiqueId);
+                         });
+              });
+        });
+    }
+
     /**
      * Liste complète des clients avec statistiques d'achats, solde dû et statut de fidélité.
      */
@@ -23,7 +42,10 @@ class ClientController extends Controller
             return response()->json(['message' => 'Boutique non identifiée'], 400);
         }
 
-        $query = Client::where('nom', '<>', 'ANONYME');
+        $query = $this->scopeToBoutique(
+            Client::whereRaw("UPPER(TRIM(COALESCE(nom, ''))) <> 'ANONYME'"),
+            (int) $boutique_id
+        );
 
         // Filtre de recherche
         if ($request->has('search') && !empty($request->search)) {
@@ -46,7 +68,7 @@ class ClientController extends Controller
 
         $now = Carbon::now();
 
-        $clientStats = $clients->map(function ($c) use ($ventesBoutique, $now) {
+        $clientStats = $clients->map(function ($c) use ($ventesBoutique, $now, $boutique_id) {
             $ventes = $ventesBoutique->get($c->id, collect());
             
             $totalAchats = (float)$ventes->sum('montant_total');
@@ -94,6 +116,7 @@ class ClientController extends Controller
 
             return [
                 'id' => $c->id,
+                'boutique_id' => $c->boutique_id ?: (int) $boutique_id,
                 'nom' => $c->nom,
                 'telephone' => $c->telephone,
                 'email' => $c->email,
@@ -135,7 +158,14 @@ class ClientController extends Controller
     public function show($id)
     {
         $boutique_id = $this->getBoutiqueId();
-        $client = Client::findOrFail($id);
+        if (!$boutique_id) {
+            return response()->json(['message' => 'Boutique non identifiée'], 400);
+        }
+
+        $client = $this->scopeToBoutique(
+            Client::whereRaw("UPPER(TRIM(COALESCE(nom, ''))) <> 'ANONYME'"),
+            (int) $boutique_id
+        )->findOrFail($id);
         $boutique = Boutique::find($boutique_id);
 
         $ventes = Vente::with(['detailVentes.produit', 'user', 'paiementsCredit'])
@@ -203,6 +233,8 @@ class ClientController extends Controller
             $tierColor = '#d97706';
         }
 
+        $ventesCredit = $ventes->where('type_paiement', 'credit')->where('montant_restant', '>', 0);
+
         // Message WhatsApp préformaté avec détail des factures et dates d'échéance
         $whatsappMessage = null;
         $whatsappLink = null;
@@ -249,10 +281,15 @@ class ClientController extends Controller
     }
 
     /**
-     * Création d'un nouveau client.
+     * Création d'un nouveau client (strictement rattaché à la boutique active).
      */
     public function store(Request $request)
     {
+        $boutique_id = $this->getBoutiqueId();
+        if (!$boutique_id) {
+            return response()->json(['message' => 'Boutique non identifiée'], 400);
+        }
+
         $request->validate([
             'nom' => 'required|string|max:191',
             'telephone' => 'nullable|string|max:50',
@@ -265,18 +302,24 @@ class ClientController extends Controller
         ]);
 
         $nom = strtoupper(trim($request->nom));
+        if ($nom === 'ANONYME') {
+            return response()->json(['message' => 'Le nom ANONYME est réservé au client de passage.'], 422);
+        }
         $telephone = $request->telephone ? trim($request->telephone) : null;
 
-        // Vérifier si un client existe déjà avec ce numéro
+        // Vérifier l'unicité du téléphone uniquement dans le périmètre de la boutique active
         if ($telephone) {
-            $existant = Client::where('telephone', $telephone)->first();
+            $existant = $this->scopeToBoutique(Client::query(), (int) $boutique_id)
+                ->where('telephone', $telephone)
+                ->first();
             if ($existant) {
                 return response()->json(['message' => "Un client existe déjà avec le numéro {$telephone} ({$existant->nom})."], 422);
             }
         }
 
-        // Éviter les doublons exacts sur le nom normalisé + même téléphone (ou sans téléphone)
-        $existingSame = Client::whereRaw('UPPER(TRIM(nom)) = ?', [$nom])
+        // Éviter les doublons exacts dans cette boutique sur le nom normalisé + même téléphone (ou sans téléphone)
+        $existingSame = $this->scopeToBoutique(Client::query(), (int) $boutique_id)
+            ->whereRaw('UPPER(TRIM(nom)) = ?', [$nom])
             ->when(
                 $telephone,
                 fn($q) => $q->where('telephone', $telephone),
@@ -292,6 +335,7 @@ class ClientController extends Controller
         }
 
         $client = Client::create([
+            'boutique_id' => (int) $boutique_id,
             'nom' => $nom,
             'telephone' => $telephone,
             'email' => $request->email ? trim($request->email) : null,
@@ -303,6 +347,8 @@ class ClientController extends Controller
             'notes' => $request->notes,
         ]);
 
+        BoutiqueCacheService::bump((int) $boutique_id, ['clients']);
+
         return response()->json([
             'message' => 'Client enregistré avec succès',
             'client' => $client
@@ -310,11 +356,19 @@ class ClientController extends Controller
     }
 
     /**
-     * Modification d'un client.
+     * Modification d'un client (strictement dans le périmètre de la boutique active).
      */
     public function update(Request $request, $id)
     {
-        $client = Client::findOrFail($id);
+        $boutique_id = $this->getBoutiqueId();
+        if (!$boutique_id) {
+            return response()->json(['message' => 'Boutique non identifiée'], 400);
+        }
+
+        $client = $this->scopeToBoutique(
+            Client::whereRaw("UPPER(TRIM(COALESCE(nom, ''))) <> 'ANONYME'"),
+            (int) $boutique_id
+        )->findOrFail($id);
 
         $request->validate([
             'nom' => 'required|string|max:191',
@@ -327,16 +381,24 @@ class ClientController extends Controller
             'notes' => 'nullable|string|max:1000',
         ]);
 
+        $nom = strtoupper(trim($request->nom));
+        if ($nom === 'ANONYME') {
+            return response()->json(['message' => 'Le nom ANONYME est réservé au client de passage.'], 422);
+        }
+
         $telephone = $request->telephone ? trim($request->telephone) : null;
         if ($telephone && $telephone !== $client->telephone) {
-            $existant = Client::where('telephone', $telephone)->where('id', '!=', $client->id)->first();
+            $existant = $this->scopeToBoutique(Client::query(), (int) $boutique_id)
+                ->where('telephone', $telephone)
+                ->where('id', '!=', $client->id)
+                ->first();
             if ($existant) {
                 return response()->json(['message' => "Le numéro {$telephone} est déjà utilisé par {$existant->nom}."], 422);
             }
         }
 
         $client->update([
-            'nom' => strtoupper(trim($request->nom)),
+            'nom' => $nom,
             'telephone' => $telephone,
             'email' => $request->email ? trim($request->email) : null,
             'adresse' => $request->adresse,
@@ -346,6 +408,8 @@ class ClientController extends Controller
             'notes' => $request->notes,
         ]);
 
+        BoutiqueCacheService::bump((int) $boutique_id, ['clients']);
+
         return response()->json([
             'message' => 'Fiche client mise à jour avec succès',
             'client' => $client
@@ -353,13 +417,22 @@ class ClientController extends Controller
     }
 
     /**
-     * Suppression d'un client.
+     * Suppression d'un client (strictement dans le périmètre de la boutique active).
      */
     public function destroy($id)
     {
-        $client = Client::findOrFail($id);
-        
-        $hasVentes = Vente::where('client_id', $client->id)->exists();
+        $boutique_id = $this->getBoutiqueId();
+        if (!$boutique_id) {
+            return response()->json(['message' => 'Boutique non identifiée'], 400);
+        }
+
+        $client = $this->scopeToBoutique(
+            Client::whereRaw("UPPER(TRIM(COALESCE(nom, ''))) <> 'ANONYME'"),
+            (int) $boutique_id
+        )->findOrFail($id);
+
+        $hasVentes = Vente::where('client_id', $client->id)->exists()
+            || Facture::where('client_id', $client->id)->exists();
         if ($hasVentes) {
             return response()->json([
                 'message' => 'Impossible de supprimer ce client car il possède un historique de ventes.'
@@ -367,6 +440,7 @@ class ClientController extends Controller
         }
 
         $client->delete();
+        BoutiqueCacheService::bump((int) $boutique_id, ['clients']);
 
         return response()->json(['message' => 'Client supprimé avec succès'], 200);
     }
@@ -515,6 +589,7 @@ class ClientController extends Controller
             return [
                 'rank' => $idx + 1,
                 'id' => $c->id,
+                'boutique_id' => $c->boutique_id ?: (int) $boutique_id,
                 'nom' => $c->nom,
                 'telephone' => $c->telephone,
                 'total_achats' => $total,
