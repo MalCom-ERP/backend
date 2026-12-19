@@ -198,8 +198,8 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
         Route::get('fournees/{id}', [\App\Http\Controllers\FourneeController::class, 'show'])->whereNumber('id');
         Route::post('fournees/{id}/annuler', [\App\Http\Controllers\FourneeController::class, 'annuler'])->whereNumber('id')->middleware('role:admin');
 
-        // Expenses Routes (Strictement réservées à Admin & Comptable)
-        Route::middleware('role:admin,comptable')->group(function () {
+        // Expenses Routes (Admin, Comptable & Gestionnaire)
+        Route::middleware('role:admin,comptable,gestionnaire')->group(function () {
             Route::get('/expenses/dashboard', [ExpenseController::class, 'dashboard']);
             Route::apiResource('expenses', ExpenseController::class);
         });
