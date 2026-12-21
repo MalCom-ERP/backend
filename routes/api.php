@@ -182,11 +182,15 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
         Route::post('fournisseurs', [App\Http\Controllers\FournisseurController::class, 'store']);
         Route::get('fournisseurs/achats', [App\Http\Controllers\FournisseurController::class, 'achatsIndex'])->middleware('role:admin,comptable');
         Route::post('fournisseurs/achats', [App\Http\Controllers\FournisseurController::class, 'achatStore'])->middleware('role:admin');
-        Route::get('fournisseurs/achats/{id}', [App\Http\Controllers\FournisseurController::class, 'achatShow'])->middleware('role:admin,comptable');
-        Route::post('fournisseurs/achats/{id}/receptionner', [App\Http\Controllers\FournisseurController::class, 'receptionner'])->middleware('role:admin');
-        Route::post('fournisseurs/achats/{id}/paiements', [App\Http\Controllers\FournisseurController::class, 'enregistrerPaiement'])->middleware('role:admin,comptable');
-        Route::put('fournisseurs/{id}', [App\Http\Controllers\FournisseurController::class, 'update']);
-        Route::delete('fournisseurs/{id}', [App\Http\Controllers\FournisseurController::class, 'destroy']);
+        Route::get('fournisseurs/achats/{id}', [App\Http\Controllers\FournisseurController::class, 'achatShow'])->whereNumber('id')->middleware('role:admin,comptable');
+        Route::put('fournisseurs/achats/{id}', [App\Http\Controllers\FournisseurController::class, 'reajusterAchat'])->whereNumber('id')->middleware('role:admin');
+        Route::post('fournisseurs/achats/{id}/receptionner', [App\Http\Controllers\FournisseurController::class, 'receptionner'])->whereNumber('id')->middleware('role:admin');
+        Route::post('fournisseurs/achats/{id}/paiements', [App\Http\Controllers\FournisseurController::class, 'enregistrerPaiement'])->whereNumber('id')->middleware('role:admin,comptable');
+        Route::put('fournisseurs/achats/{id}/paiements/{paiementId}', [App\Http\Controllers\FournisseurController::class, 'modifierPaiement'])->whereNumber(['id', 'paiementId'])->middleware('role:admin,comptable');
+        Route::delete('fournisseurs/achats/{id}/paiements/{paiementId}', [App\Http\Controllers\FournisseurController::class, 'supprimerPaiement'])->whereNumber(['id', 'paiementId'])->middleware('role:admin,comptable');
+        Route::get('fournisseurs/{id}/historique', [App\Http\Controllers\FournisseurController::class, 'historique'])->whereNumber('id')->middleware('role:admin,comptable');
+        Route::put('fournisseurs/{id}', [App\Http\Controllers\FournisseurController::class, 'update'])->whereNumber('id');
+        Route::delete('fournisseurs/{id}', [App\Http\Controllers\FournisseurController::class, 'destroy'])->whereNumber('id');
 
         // Valorisation du Stock & Régularisation des Écarts (Axe 2)
         Route::get('stocks/valuation', [TransfertController::class, 'stockValuation']);

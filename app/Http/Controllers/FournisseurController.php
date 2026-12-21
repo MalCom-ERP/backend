@@ -17,12 +17,14 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class FournisseurController extends Controller
 {
     private const ACHAT_RELATIONS = [
         'fournisseur',
         'boutique',
+        'entrepotDestination',
         'user',
         'details.produit',
         'paiements.user',
@@ -61,47 +63,140 @@ class FournisseurController extends Controller
 
         // Calcul des statistiques par fournisseur sur la boutique active (ou tout le groupe si demandé)
         $scopeGroup = $request->boolean('scope_group', false);
+        $dateDebut = $request->input('date_debut');
+        $dateFin = $request->input('date_fin');
+
         $achatsQuery = CommandeAchat::where('statut', '!=', 'annule');
         if ($scopeGroup) {
             $achatsQuery->whereIn('boutique_id', $groupIds);
         } else {
             $achatsQuery->where('boutique_id', $boutiqueId);
         }
+        if (!empty($dateDebut)) {
+            $achatsQuery->whereDate('date_commande', '>=', $dateDebut);
+        }
+        if (!empty($dateFin)) {
+            $achatsQuery->whereDate('date_commande', '<=', $dateFin);
+        }
         $achats = $achatsQuery->get();
+
+        // Agrégats articles par fournisseur (évite N+1 requêtes)
+        $achatIdsRecus = $achats->where('statut', 'recu')->pluck('id')->all();
+        $articleStatsByFournisseur = [];
+        if (!empty($achatIdsRecus)) {
+            $rows = DB::table('commande_achat_details as d')
+                ->join('commandes_achats as ca', 'ca.id', '=', 'd.commande_achat_id')
+                ->whereIn('d.commande_achat_id', $achatIdsRecus)
+                ->whereNotNull('ca.fournisseur_id')
+                ->select(
+                    'ca.fournisseur_id',
+                    DB::raw('COUNT(DISTINCT d.produit_id) as articles_distincts_count'),
+                    DB::raw('SUM(CASE WHEN d.quantite_recue > 0 THEN d.quantite_recue ELSE d.quantite_commandee END) as quantite_totale_achetee')
+                )
+                ->groupBy('ca.fournisseur_id')
+                ->get();
+            foreach ($rows as $r) {
+                $articleStatsByFournisseur[(int) $r->fournisseur_id] = [
+                    'articles_distincts_count' => (int) $r->articles_distincts_count,
+                    'quantite_totale_achetee' => round((float) $r->quantite_totale_achetee, 3),
+                ];
+            }
+        }
+
+        // Dernière date de paiement par fournisseur
+        $allAchatIds = $achats->pluck('id')->all();
+        $dernierPaiementByFournisseur = [];
+        if (!empty($allAchatIds)) {
+            $payRows = DB::table('paiements_fournisseurs')
+                ->whereIn('commande_achat_id', $allAchatIds)
+                ->whereNotNull('fournisseur_id')
+                ->select('fournisseur_id', DB::raw('MAX(date_paiement) as dernier_paiement_date'))
+                ->groupBy('fournisseur_id')
+                ->get();
+            foreach ($payRows as $pr) {
+                $dernierPaiementByFournisseur[(int) $pr->fournisseur_id] = $pr->dernier_paiement_date;
+            }
+        }
 
         $parFournisseur = $achats->groupBy('fournisseur_id');
         $today = Carbon::today();
+        $achatsRecusGlobal = $achats->where('statut', 'recu');
+        $grandTotalAchats = (float) $achatsRecusGlobal->sum('montant_total');
+        $grandTotalPaye = (float) $achatsRecusGlobal->sum('montant_paye');
+        $grandTotalFrais = (float) $achatsRecusGlobal->sum(fn ($a) => (float) $a->frais_transport + (float) $a->frais_douane + (float) $a->frais_manutention);
+        $grandTotalRemises = (float) $achatsRecusGlobal->sum('remise');
 
-        $enriched = $fournisseurs->map(function ($f) use ($parFournisseur, $today) {
+        $enriched = $fournisseurs->map(function ($f) use ($parFournisseur, $today, $grandTotalAchats, $articleStatsByFournisseur, $dernierPaiementByFournisseur) {
             $list = $parFournisseur->get($f->id, collect());
-            $totalAchats = (float) $list->sum('montant_total');
-            $totalPaye = (float) $list->sum('montant_paye');
-            $detteActuelle = (float) $list->sum('montant_restant');
-            $echuesCount = $list->filter(function ($a) use ($today) {
+            $recus = $list->where('statut', 'recu');
+            $enCommande = $list->where('statut', 'en_commande');
+
+            $sousTotalMarchandises = (float) $recus->sum('sous_total_ht');
+            $totalFraisApproche = (float) $recus->sum(fn ($a) => (float) $a->frais_transport + (float) $a->frais_douane + (float) $a->frais_manutention);
+            $totalRemises = (float) $recus->sum('remise');
+            $totalAchats = (float) $recus->sum('montant_total');
+            $totalPaye = (float) $recus->sum('montant_paye');
+            $detteActuelle = (float) $recus->sum('montant_restant');
+
+            $echuesList = $list->filter(function ($a) use ($today) {
                 return (float) $a->montant_restant > 0
                     && $a->date_echeance
                     && Carbon::parse($a->date_echeance)->lt($today);
-            })->count();
+            });
+            $dettesEchuesMontant = (float) $echuesList->sum('montant_restant');
+
+            $receptionsCount = $recus->count();
+            $panierMoyen = $receptionsCount > 0 ? round($totalAchats / $receptionsCount, 2) : 0;
+            $tauxReglement = $totalAchats > 0 ? round(($totalPaye / $totalAchats) * 100, 1) : 100;
+            $partAchatsPct = $grandTotalAchats > 0 ? round(($totalAchats / $grandTotalAchats) * 100, 1) : 0;
+
+            $artInfo = $articleStatsByFournisseur[(int) $f->id] ?? ['articles_distincts_count' => 0, 'quantite_totale_achetee' => 0];
+            $dernierAchat = $recus->max('date_commande') ?: $list->max('date_commande');
+            $dernierAchatDate = $dernierAchat ? Carbon::parse($dernierAchat)->format('Y-m-d') : null;
+            $dernierPaiementDate = $dernierPaiementByFournisseur[(int) $f->id] ?? null;
 
             $arr = $f->toArray();
+            $arr['sous_total_marchandises'] = round($sousTotalMarchandises, 2);
+            $arr['total_frais_approche'] = round($totalFraisApproche, 2);
+            $arr['total_remises'] = round($totalRemises, 2);
             $arr['total_achats'] = round($totalAchats, 2);
             $arr['total_paye'] = round($totalPaye, 2);
             $arr['dette_actuelle'] = round($detteActuelle, 2);
+            $arr['dettes_echues_montant'] = round($dettesEchuesMontant, 2);
             $arr['commandes_count'] = $list->count();
-            $arr['factures_echues_count'] = $echuesCount;
+            $arr['receptions_count'] = $receptionsCount;
+            $arr['en_commande_count'] = $enCommande->count();
+            $arr['factures_echues_count'] = $echuesList->count();
+            $arr['panier_moyen'] = $panierMoyen;
+            $arr['taux_reglement_pct'] = $tauxReglement;
+            $arr['part_achats_pct'] = $partAchatsPct;
+            $arr['articles_distincts_count'] = $artInfo['articles_distincts_count'];
+            $arr['quantite_totale_achetee'] = $artInfo['quantite_totale_achetee'];
+            $arr['dernier_achat_date'] = $dernierAchatDate;
+            $arr['dernier_paiement_date'] = $dernierPaiementDate;
             return $arr;
+        });
+
+        $echuesGlobal = $achats->filter(function ($a) use ($today) {
+            return (float) $a->montant_restant > 0
+                && $a->date_echeance
+                && Carbon::parse($a->date_echeance)->lt($today);
         });
 
         $stats = [
             'total_fournisseurs' => $fournisseurs->where('is_active', true)->count(),
-            'total_achats_periode' => round((float) $achats->sum('montant_total'), 2),
+            'fournisseurs_actifs_achats' => $enriched->where('receptions_count', '>', 0)->count(),
+            'total_achats_periode' => round($grandTotalAchats, 2),
+            'total_achats' => round($grandTotalAchats, 2),
+            'total_marchandises_ht' => round((float) $achatsRecusGlobal->sum('sous_total_ht'), 2),
+            'total_frais_approche' => round($grandTotalFrais, 2),
+            'total_remises' => round($grandTotalRemises, 2),
+            'total_paye' => round($grandTotalPaye, 2),
             'total_dettes_401' => round((float) $achats->sum('montant_restant'), 2),
+            'dettes_echues_montant' => round((float) $echuesGlobal->sum('montant_restant'), 2),
             'commandes_en_attente' => $achats->where('statut', 'en_commande')->count(),
-            'factures_echues_count' => $achats->filter(function ($a) use ($today) {
-                return (float) $a->montant_restant > 0
-                    && $a->date_echeance
-                    && Carbon::parse($a->date_echeance)->lt($today);
-            })->count(),
+            'factures_echues_count' => $echuesGlobal->count(),
+            'taux_reglement_global' => $grandTotalAchats > 0 ? round(($grandTotalPaye / $grandTotalAchats) * 100, 1) : 100,
         ];
 
         return response()->json([
@@ -208,6 +303,133 @@ class FournisseurController extends Controller
         $fournisseur->delete();
 
         return response()->json(['message' => 'Fournisseur supprimé avec succès'], 200);
+    }
+
+    /**
+     * Historique 360° complet d'un fournisseur (KPIs, commandes & réceptions, règlements 401, produits fournis)
+     */
+    public function historique(Request $request, $id)
+    {
+        /** @var \App\Models\User|null $user */
+        $user = Auth::user();
+        if (!$this->canViewOrPayAchats($user)) {
+            return response()->json([
+                'error' => "Accès refusé. L'historique fournisseur n'est pas accessible à votre rôle."
+            ], 403);
+        }
+
+        $boutiqueId = $this->getBoutiqueId();
+        if (!$boutiqueId) {
+            return response()->json(['message' => 'Boutique non identifiée'], 400);
+        }
+
+        $groupIds = $this->getGroupBoutiqueIds($boutiqueId);
+        $fournisseur = Fournisseur::withTrashed()
+            ->where(function ($q) use ($groupIds) {
+                $q->whereIn('boutique_id', $groupIds)
+                    ->orWhereNull('boutique_id');
+            })
+            ->findOrFail($id);
+
+        $scopeGroup = $request->boolean('scope_group', false);
+        $achatsQuery = CommandeAchat::with(self::ACHAT_RELATIONS)
+            ->where('fournisseur_id', $fournisseur->id);
+        if ($scopeGroup) {
+            $achatsQuery->whereIn('boutique_id', $groupIds);
+        } else {
+            $achatsQuery->where('boutique_id', $boutiqueId);
+        }
+
+        $achats = $achatsQuery->orderByDesc('date_commande')->orderByDesc('id')->get();
+        $achatIds = $achats->pluck('id')->all();
+
+        $paiements = !empty($achatIds)
+            ? PaiementFournisseur::with([
+                'commandeAchat:id,reference,date_commande,numero_facture_fournisseur,montant_total,montant_paye,montant_restant,statut',
+                'user:id,name',
+            ])
+                ->whereIn('commande_achat_id', $achatIds)
+                ->orderByDesc('date_paiement')
+                ->orderByDesc('id')
+                ->get()
+            : collect();
+
+        $actifs = $achats->where('statut', '!=', 'annule');
+        $recus = $achats->where('statut', 'recu');
+        $today = Carbon::today();
+
+        $totalAchats = (float) $recus->sum('montant_total');
+        $totalPaye = (float) $recus->sum('montant_paye');
+        $detteActuelle = (float) $recus->sum('montant_restant');
+        $echues = $actifs->filter(fn ($a) => (float) $a->montant_restant > 0 && $a->date_echeance && Carbon::parse($a->date_echeance)->lt($today));
+
+        // Top produits fournis & derniers prix / coûts débarqués
+        $produitsMap = [];
+        foreach ($recus->sortBy('date_commande') as $achat) {
+            $dateCmd = $achat->date_commande ? Carbon::parse($achat->date_commande)->format('Y-m-d') : null;
+            foreach ($achat->details as $det) {
+                $pid = (int) $det->produit_id;
+                $prod = $det->produit;
+                $qte = (float) ($det->quantite_recue > 0 ? $det->quantite_recue : $det->quantite_commandee);
+                if (!isset($produitsMap[$pid])) {
+                    $produitsMap[$pid] = [
+                        'produit_id' => $pid,
+                        'nom' => $prod?->nom ?? ('Article #' . $pid),
+                        'reference' => $prod?->reference,
+                        'image' => $prod?->image,
+                        'unite_base' => $prod?->unite_base ?? 'Unité',
+                        'quantite_totale' => 0.0,
+                        'montant_total_ht' => 0.0,
+                        'dernier_prix_achat' => 0.0,
+                        'dernier_cout_revient' => 0.0,
+                        'derniere_date' => null,
+                        'commandes_ids' => [],
+                    ];
+                }
+                $produitsMap[$pid]['quantite_totale'] = round($produitsMap[$pid]['quantite_totale'] + $qte, 3);
+                $produitsMap[$pid]['montant_total_ht'] = round($produitsMap[$pid]['montant_total_ht'] + (float) $det->montant_ligne, 2);
+                $produitsMap[$pid]['dernier_prix_achat'] = (float) $det->prix_achat_unitaire;
+                $produitsMap[$pid]['dernier_cout_revient'] = (float) ($det->cout_revient_unitaire > 0 ? $det->cout_revient_unitaire : $det->prix_achat_unitaire);
+                $produitsMap[$pid]['derniere_date'] = $dateCmd;
+                $produitsMap[$pid]['commandes_ids'][$achat->id] = true;
+            }
+        }
+
+        $topProduits = collect($produitsMap)->map(function ($item) {
+            $item['nb_commandes'] = count($item['commandes_ids']);
+            unset($item['commandes_ids']);
+            return $item;
+        })->sortByDesc('montant_total_ht')->values();
+
+        $receptionsCount = $recus->count();
+        $kpis = [
+            'commandes_count' => $actifs->count(),
+            'receptions_count' => $receptionsCount,
+            'en_commande_count' => $actifs->where('statut', 'en_commande')->count(),
+            'sous_total_marchandises' => round((float) $recus->sum('sous_total_ht'), 2),
+            'total_frais_approche' => round((float) $recus->sum(fn ($a) => (float) $a->frais_transport + (float) $a->frais_douane + (float) $a->frais_manutention), 2),
+            'total_remises' => round((float) $recus->sum('remise'), 2),
+            'total_achats' => round($totalAchats, 2),
+            'total_paye' => round($totalPaye, 2),
+            'dette_actuelle' => round($detteActuelle, 2),
+            'dettes_echues_montant' => round((float) $echues->sum('montant_restant'), 2),
+            'factures_echues_count' => $echues->count(),
+            'panier_moyen' => $receptionsCount > 0 ? round($totalAchats / $receptionsCount, 2) : 0,
+            'taux_reglement_pct' => $totalAchats > 0 ? round(($totalPaye / $totalAchats) * 100, 1) : 100,
+            'articles_distincts_count' => $topProduits->count(),
+            'quantite_totale_achetee' => round((float) $topProduits->sum('quantite_totale'), 3),
+            'nb_paiements' => $paiements->count(),
+            'dernier_achat_date' => $recus->max('date_commande') ? Carbon::parse($recus->max('date_commande'))->format('Y-m-d') : null,
+            'dernier_paiement_date' => $paiements->first()?->date_paiement ? Carbon::parse($paiements->first()->date_paiement)->format('Y-m-d') : null,
+        ];
+
+        return response()->json([
+            'fournisseur' => $fournisseur,
+            'kpis' => $kpis,
+            'achats' => $achats->values(),
+            'paiements' => $paiements->values(),
+            'top_produits' => $topProduits,
+        ], 200);
     }
 
     private function canViewOrPayAchats(?\App\Models\User $user): bool
@@ -658,6 +880,12 @@ class FournisseurController extends Controller
         $montant = min(round((float) $validated['montant'], 2), round((float) $achat->montant_restant, 2));
         $datePaiement = $validated['date_paiement'] ?? now()->format('Y-m-d');
 
+        try {
+            app(ComptaService::class)->assertDateNonVerrouillee((int) $achat->boutique_id, $datePaiement);
+        } catch (\Exception $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
         $paiement = DB::transaction(function () use ($achat, $user, $validated, $montant, $datePaiement) {
             $paiement = PaiementFournisseur::create([
                 'commande_achat_id' => $achat->id,
@@ -690,6 +918,800 @@ class FournisseurController extends Controller
             'paiement' => $paiement->load('user'),
             'achat' => $achat->fresh(self::ACHAT_RELATIONS),
         ], 201);
+    }
+
+    /**
+     * Réajuster un bon de commande ou une réception déjà validée (y compris après paiements).
+     * Réconcilie atomiquement les stocks (quantités, réserve, CUMP, inventaire), les règlements
+     * et la comptabilité SYSCOHADA (601 / 611 / 401 / trésorerie).
+     */
+    public function reajusterAchat(Request $request, $id)
+    {
+        /** @var \App\Models\User|null $user */
+        $user = Auth::user();
+        if (!$user || !$user->canManageReappro()) {
+            return response()->json([
+                'error' => "Accès refusé. Le réajustement d'achats et réceptions est strictement réservé à l'administrateur."
+            ], 403);
+        }
+
+        $boutiqueId = $this->getBoutiqueId();
+        if (!$boutiqueId) {
+            return response()->json(['message' => 'Boutique non identifiée'], 400);
+        }
+
+        $achat = CommandeAchat::with(['details', 'paiements', 'fournisseur'])
+            ->where('boutique_id', $boutiqueId)
+            ->findOrFail($id);
+
+        if ($achat->statut === 'annule') {
+            return response()->json(['message' => 'Impossible de réajuster une commande annulée.'], 422);
+        }
+
+        $validated = $request->validate([
+            'fournisseur_id' => 'nullable|exists:fournisseurs,id',
+            'entrepot_destination_id' => 'nullable|integer|exists:boutiques,id',
+            'vers_reserve' => 'nullable|boolean',
+            'ventilation' => 'nullable|array',
+            'ventilation.*.boutique_id' => 'required_with:ventilation|integer|exists:boutiques,id',
+            'ventilation.*.pourcentage' => 'required_with:ventilation|numeric|min:0|max:100',
+            'statut' => 'nullable|in:en_commande,recu',
+            'type_paiement' => 'nullable|in:comptant,credit,mixte',
+            'moyen_paiement' => 'nullable|string|max:40',
+            'frais_transport' => 'nullable|numeric|min:0',
+            'frais_douane' => 'nullable|numeric|min:0',
+            'frais_manutention' => 'nullable|numeric|min:0',
+            'remise' => 'nullable|numeric|min:0',
+            'montant_paye' => 'nullable|numeric|min:0',
+            'date_commande' => 'required|date',
+            'date_reception' => 'nullable|date',
+            'date_echeance' => 'nullable|date',
+            'numero_facture_fournisseur' => 'nullable|string|max:100',
+            'note' => 'nullable|string',
+            'motif_ajustement' => 'nullable|string|max:500',
+            'lignes' => 'required|array|min:1',
+            'lignes.*.produit_id' => 'required|exists:produits,id',
+            'lignes.*.quantite' => 'nullable|numeric|min:0',
+            'lignes.*.nombre_colis' => 'nullable|numeric|min:0',
+            'lignes.*.quantite_conditionnement' => 'nullable|numeric|min:0.001',
+            'lignes.*.unite_achat' => 'nullable|string|max:60',
+            'lignes.*.prix_achat_unitaire' => 'required|numeric|min:0',
+        ]);
+
+        // Un achat déjà réceptionné ne peut pas revenir en "en_commande"
+        $ancienStatut = $achat->statut;
+        $targetStatut = $ancienStatut === 'recu'
+            ? 'recu'
+            : (($validated['statut'] ?? $ancienStatut) === 'recu' ? 'recu' : 'en_commande');
+
+        $activeBoutique = Boutique::find($boutiqueId);
+        $allowedDepotIds = $activeBoutique ? $activeBoutique->getRootBoutique()->getGroupBoutiqueIds() : [(int) $boutiqueId];
+
+        $entrepotDestId = !empty($validated['entrepot_destination_id'])
+            ? (int) $validated['entrepot_destination_id']
+            : (int) ($achat->entrepot_destination_id ?: $boutiqueId);
+        if (!in_array($entrepotDestId, $allowedDepotIds, true)) {
+            return response()->json(['message' => "L'établissement de destination sélectionné n'appartient pas à votre groupe."], 422);
+        }
+
+        $ventilationClean = [];
+        if (!empty($validated['ventilation'])) {
+            $sumPct = 0;
+            foreach ($validated['ventilation'] as $v) {
+                $vId = (int) $v['boutique_id'];
+                $pct = round((float) $v['pourcentage'], 2);
+                if ($pct <= 0) {
+                    continue;
+                }
+                if (!in_array($vId, $allowedDepotIds, true)) {
+                    return response()->json(['message' => "Un des établissements de ventilation n'appartient pas à votre groupe."], 422);
+                }
+                $ventilationClean[] = ['boutique_id' => $vId, 'pourcentage' => $pct];
+                $sumPct += $pct;
+            }
+            if (!empty($ventilationClean) && abs($sumPct - 100) > 0.5) {
+                return response()->json(['message' => "La somme des pourcentages de ventilation doit être égale à 100% (actuellement {$sumPct}%)."], 422);
+            }
+        }
+        $versReserve = (bool) ($validated['vers_reserve'] ?? $achat->vers_reserve);
+
+        $fraisTransport = round((float) ($validated['frais_transport'] ?? 0), 2);
+        $fraisDouane = round((float) ($validated['frais_douane'] ?? 0), 2);
+        $fraisManutention = round((float) ($validated['frais_manutention'] ?? 0), 2);
+        $remise = round((float) ($validated['remise'] ?? 0), 2);
+        $dateCommande = Carbon::parse($validated['date_commande'])->format('Y-m-d');
+        $dateReception = $targetStatut === 'recu'
+            ? (!empty($validated['date_reception'])
+                ? Carbon::parse($validated['date_reception'])
+                : ($achat->date_reception ?: now()))
+            : null;
+        $motif = trim((string) ($validated['motif_ajustement'] ?? ''));
+
+        // Préparation et calcul des lignes
+        $preparedLines = [];
+        $sousTotalHt = 0;
+        $totalQuantite = 0;
+        foreach ($validated['lignes'] as $ligne) {
+            $produit = Produit::findOrFail($ligne['produit_id']);
+            $qCond = round((float) ($ligne['quantite_conditionnement'] ?? $produit->quantite_conditionnement ?? 1), 3);
+            if ($qCond <= 0) {
+                $qCond = 1;
+            }
+            $nbColis = isset($ligne['nombre_colis']) ? round((float) $ligne['nombre_colis'], 3) : null;
+            $qteUnites = round((float) ($ligne['quantite'] ?? 0), 3);
+            if ($qteUnites <= 0 && $nbColis && $nbColis > 0) {
+                $qteUnites = round($nbColis * $qCond, 3);
+            }
+            if ($qteUnites <= 0) {
+                continue;
+            }
+
+            $prixAchatUnitaire = round((float) $ligne['prix_achat_unitaire'], 2);
+            $montantLigne = round($qteUnites * $prixAchatUnitaire, 2);
+            $sousTotalHt += $montantLigne;
+            $totalQuantite += $qteUnites;
+
+            $preparedLines[] = [
+                'produit_id' => $produit->id,
+                'unite_achat' => $ligne['unite_achat'] ?? ($nbColis ? ($produit->unite_conditionnement ?: 'Colis') : ($produit->unite_base ?: 'Unité')),
+                'quantite_conditionnement' => $qCond,
+                'nombre_colis' => $nbColis,
+                'quantite_commandee' => $qteUnites,
+                'quantite_recue' => $targetStatut === 'recu' ? $qteUnites : 0,
+                'prix_achat_unitaire' => $prixAchatUnitaire,
+                'montant_ligne' => $montantLigne,
+            ];
+        }
+
+        if (count($preparedLines) === 0) {
+            return response()->json(['message' => 'Veuillez saisir au moins une quantité valide (> 0).'], 422);
+        }
+
+        $totalFrais = round($fraisTransport + $fraisDouane + $fraisManutention, 2);
+        $nouveauTotal = max(0, round($sousTotalHt + $totalFrais - $remise, 2));
+
+        foreach ($preparedLines as $idx => $pl) {
+            $qte = $pl['quantite_commandee'];
+            if ($totalFrais > 0 && $qte > 0) {
+                $partFrais = $sousTotalHt > 0
+                    ? $totalFrais * ($pl['montant_ligne'] / $sousTotalHt)
+                    : ($totalQuantite > 0 ? $totalFrais * ($qte / $totalQuantite) : 0);
+                $fraisUnitaire = round($partFrais / $qte, 2);
+            } else {
+                $fraisUnitaire = 0;
+            }
+            $preparedLines[$idx]['frais_approche_unitaire'] = $fraisUnitaire;
+            $preparedLines[$idx]['cout_revient_unitaire'] = round($pl['prix_achat_unitaire'] + $fraisUnitaire, 2);
+        }
+
+        $dateEcheance = $validated['date_echeance'] ?? null;
+
+        $achatMisAJour = DB::transaction(function () use (
+            $achat,
+            $user,
+            $validated,
+            $boutiqueId,
+            $entrepotDestId,
+            $versReserve,
+            $ventilationClean,
+            $ancienStatut,
+            $targetStatut,
+            $fraisTransport,
+            $fraisDouane,
+            $fraisManutention,
+            $remise,
+            $sousTotalHt,
+            $nouveauTotal,
+            $dateCommande,
+            $dateReception,
+            $dateEcheance,
+            $preparedLines,
+            $motif
+        ) {
+            $achat = CommandeAchat::with(['details', 'paiements', 'fournisseur'])
+                ->lockForUpdate()
+                ->findOrFail($achat->id);
+
+            $ancienTotal = round((float) $achat->montant_total, 2);
+            $ancienPaye = round((float) $achat->montant_paye, 2);
+
+            // Vérification période verrouillée si stock/compta impacté
+            $comptaService = app(ComptaService::class);
+            if ($ancienStatut === 'recu' || $targetStatut === 'recu') {
+                $oldDateCheck = $achat->date_reception
+                    ? Carbon::parse($achat->date_reception)->format('Y-m-d')
+                    : Carbon::parse($achat->date_commande)->format('Y-m-d');
+                $newDateCheck = $dateReception ? $dateReception->format('Y-m-d') : $dateCommande;
+                try {
+                    $comptaService->assertDateNonVerrouillee($boutiqueId, $oldDateCheck);
+                    $comptaService->assertDateNonVerrouillee($boutiqueId, $newDateCheck);
+                } catch (\Exception $e) {
+                    throw ValidationException::withMessages(['compta' => [$e->getMessage()]]);
+                }
+            }
+
+            $touchedDepots = [$boutiqueId];
+
+            // 1. Réconciliation atomique du stock (quantités, réserve, CUMP, inventaire)
+            if ($ancienStatut === 'recu' || $targetStatut === 'recu') {
+                $oldDist = $ancienStatut === 'recu'
+                    ? self::buildStockDistribution(
+                        $achat->details->map(fn ($d) => [
+                            'produit_id' => (int) $d->produit_id,
+                            'quantite' => (float) ($d->quantite_recue > 0 ? $d->quantite_recue : $d->quantite_commandee),
+                            'cout_revient_unitaire' => (float) ($d->cout_revient_unitaire > 0 ? $d->cout_revient_unitaire : $d->prix_achat_unitaire),
+                        ])->all(),
+                        is_array($achat->ventilation_json) && count($achat->ventilation_json) > 0
+                            ? $achat->ventilation_json
+                            : [['boutique_id' => (int) ($achat->entrepot_destination_id ?: $boutiqueId), 'pourcentage' => 100]],
+                        (bool) $achat->vers_reserve
+                    )
+                    : [];
+
+                $newDist = $targetStatut === 'recu'
+                    ? self::buildStockDistribution(
+                        array_map(fn ($pl) => [
+                            'produit_id' => (int) $pl['produit_id'],
+                            'quantite' => (float) $pl['quantite_recue'],
+                            'cout_revient_unitaire' => (float) $pl['cout_revient_unitaire'],
+                        ], $preparedLines),
+                        !empty($ventilationClean)
+                            ? $ventilationClean
+                            : [['boutique_id' => $entrepotDestId, 'pourcentage' => 100]],
+                        $versReserve
+                    )
+                    : [];
+
+                $depotKeys = array_unique(array_merge(array_keys($oldDist), array_keys($newDist)));
+                $dateStr = now()->format('Y-m-d');
+                $motifSuffix = $motif !== '' ? " ({$motif})" : '';
+
+                foreach ($depotKeys as $depotId) {
+                    $depotId = (int) $depotId;
+                    $touchedDepots[] = $depotId;
+                    $prodKeys = array_unique(array_merge(
+                        array_keys($oldDist[$depotId] ?? []),
+                        array_keys($newDist[$depotId] ?? [])
+                    ));
+
+                    foreach ($prodKeys as $produitId) {
+                        $produitId = (int) $produitId;
+                        $oldEntry = $oldDist[$depotId][$produitId] ?? ['qte' => 0.0, 'reserve' => 0.0, 'cost_total' => 0.0];
+                        $newEntry = $newDist[$depotId][$produitId] ?? ['qte' => 0.0, 'reserve' => 0.0, 'cost_total' => 0.0];
+
+                        $deltaQte = round($newEntry['qte'] - $oldEntry['qte'], 3);
+                        $deltaReserve = round($newEntry['reserve'] - $oldEntry['reserve'], 3);
+                        $newUnitCost = $newEntry['qte'] > 0 ? round($newEntry['cost_total'] / $newEntry['qte'], 2) : 0.0;
+
+                        $stock = Stock::where('produit_id', $produitId)
+                            ->where('boutique_id', $depotId)
+                            ->lockForUpdate()
+                            ->first();
+
+                        $currentQte = $stock ? max(0, (float) $stock->quantite) : 0.0;
+                        $currentCump = $stock ? max(0, (float) $stock->prix_achat) : 0.0;
+
+                        if ($deltaQte < -0.0005 && ($currentQte + $deltaQte) < -0.0005) {
+                            $prodNom = Produit::where('id', $produitId)->value('nom') ?? ("Produit #{$produitId}");
+                            throw ValidationException::withMessages([
+                                'lignes' => [
+                                    "Impossible de réduire la quantité de « {$prodNom} » de " . abs($deltaQte)
+                                    . " : le stock disponible actuel ({$currentQte}) est insuffisant (une partie a déjà été vendue ou transférée)."
+                                ],
+                            ]);
+                        }
+
+                        $nouveauStockQte = round(max(0, $currentQte + $deltaQte), 3);
+                        $valeurHorsAncienAchat = max(0, ($currentQte * $currentCump) - $oldEntry['cost_total']);
+                        $nouvelleValeur = $valeurHorsAncienAchat + $newEntry['cost_total'];
+                        $nouveauCump = $nouveauStockQte > 0
+                            ? round($nouvelleValeur / $nouveauStockQte, 2)
+                            : ($newUnitCost > 0 ? $newUnitCost : $currentCump);
+
+                        $fallbackPrixVente = (float) ($stock?->prix_vente ?? Stock::where('produit_id', $produitId)->value('prix_vente') ?? 0);
+
+                        if ($stock) {
+                            $nouvelleReserve = min(
+                                $nouveauStockQte,
+                                max(0, round((float) $stock->quantite_reserve + $deltaReserve, 3))
+                            );
+                            $stock->quantite = $nouveauStockQte;
+                            $stock->quantite_reserve = $nouvelleReserve;
+                            $stock->prix_achat = $nouveauCump;
+                            $stock->date_reapprovisionnement = $dateStr;
+                            $stock->description = "Réajustement achat {$achat->reference}{$motifSuffix}";
+                            $stock->save();
+                        } elseif ($nouveauStockQte > 0) {
+                            $stock = Stock::create([
+                                'produit_id' => $produitId,
+                                'boutique_id' => $depotId,
+                                'quantite' => $nouveauStockQte,
+                                'quantite_reserve' => min($nouveauStockQte, max(0, $newEntry['reserve'])),
+                                'date_reapprovisionnement' => $dateStr,
+                                'prix_achat' => $nouveauCump,
+                                'prix_vente' => $fallbackPrixVente,
+                                'description' => "Entrée via réajustement achat {$achat->reference}{$motifSuffix}",
+                            ]);
+                        }
+
+                        if (abs($deltaQte) >= 0.001) {
+                            Inventaire::create([
+                                'produit_id' => $produitId,
+                                'boutique_id' => $depotId,
+                                'user_id' => $user->id,
+                                'quantite' => abs($deltaQte),
+                                'type' => $deltaQte > 0 ? 'ajout' : 'retrait',
+                                'prix_achat' => $newUnitCost > 0 ? $newUnitCost : $currentCump,
+                                'prix_vente' => (float) ($stock?->prix_vente ?? $fallbackPrixVente),
+                                'remise' => 0,
+                                'description' => "Réajustement achat {$achat->reference} (" . ($deltaQte > 0 ? '+' : '-') . abs($deltaQte) . "){$motifSuffix}",
+                                'date' => $dateStr,
+                            ]);
+                        }
+                    }
+                }
+            }
+
+            // 2. Remplacer les lignes d'achat
+            $achat->details()->delete();
+            foreach ($preparedLines as $lineData) {
+                $lineData['commande_achat_id'] = $achat->id;
+                CommandeAchatDetail::create($lineData);
+            }
+
+            // 3. Réconcilier les règlements (PaiementFournisseur)
+            $deletedPaiementIds = [];
+            $moyenPaiementReq = $validated['moyen_paiement'] ?? $achat->moyen_paiement;
+            $typePaiementReq = $validated['type_paiement'] ?? $achat->type_paiement;
+            $montantPaye = 0.0;
+            $montantRestant = $nouveauTotal;
+            $typePaiementFinal = $typePaiementReq;
+
+            if ($targetStatut === 'en_commande') {
+                if ($typePaiementReq === 'comptant') {
+                    $montantPaye = $nouveauTotal;
+                    $montantRestant = 0;
+                } elseif ($typePaiementReq === 'credit') {
+                    $montantPaye = 0;
+                    $montantRestant = $nouveauTotal;
+                } else {
+                    $montantPaye = min($nouveauTotal, max(0, round((float) ($validated['montant_paye'] ?? $achat->montant_paye), 2)));
+                    $montantRestant = max(0, round($nouveauTotal - $montantPaye, 2));
+                }
+                $typePaiementFinal = $typePaiementReq;
+            } else {
+                $paiements = $achat->paiements()->orderBy('date_paiement')->orderBy('id')->get();
+                $datePayInit = $dateReception ? $dateReception->format('Y-m-d') : $dateCommande;
+
+                if ($ancienStatut === 'en_commande') {
+                    if ($typePaiementReq === 'comptant' && $nouveauTotal > 0) {
+                        $montantInitial = $nouveauTotal;
+                    } elseif ($typePaiementReq === 'mixte') {
+                        $montantInitial = min($nouveauTotal, max(0, round((float) ($validated['montant_paye'] ?? 0), 2)));
+                    } else {
+                        $montantInitial = 0.0;
+                    }
+                    if ($paiements->isEmpty() && $montantInitial > 0) {
+                        PaiementFournisseur::create([
+                            'commande_achat_id' => $achat->id,
+                            'fournisseur_id' => $validated['fournisseur_id'] ?? $achat->fournisseur_id,
+                            'boutique_id' => $boutiqueId,
+                            'user_id' => $user->id,
+                            'montant' => $montantInitial,
+                            'moyen_paiement' => $moyenPaiementReq === 'credit' ? 'especes' : $moyenPaiementReq,
+                            'reference_paiement' => $validated['numero_facture_fournisseur'] ?? $achat->numero_facture_fournisseur,
+                            'date_paiement' => $datePayInit,
+                            'note' => $montantInitial < $nouveauTotal ? 'Acompte initial à la réception' : 'Règlement comptant à la réception',
+                        ]);
+                    }
+                } elseif (
+                    $achat->type_paiement === 'comptant'
+                    && $typePaiementReq === 'comptant'
+                    && $paiements->count() <= 1
+                ) {
+                    // Achat comptant simple : ajuster automatiquement l'unique paiement au nouveau total
+                    $single = $paiements->first();
+                    if ($single) {
+                        if ($nouveauTotal > 0) {
+                            $single->update([
+                                'fournisseur_id' => $validated['fournisseur_id'] ?? $achat->fournisseur_id,
+                                'montant' => $nouveauTotal,
+                                'moyen_paiement' => $moyenPaiementReq === 'credit' ? 'especes' : $moyenPaiementReq,
+                            ]);
+                        } else {
+                            $deletedPaiementIds[] = $single->id;
+                            $single->delete();
+                        }
+                    } elseif ($nouveauTotal > 0) {
+                        PaiementFournisseur::create([
+                            'commande_achat_id' => $achat->id,
+                            'fournisseur_id' => $validated['fournisseur_id'] ?? $achat->fournisseur_id,
+                            'boutique_id' => $boutiqueId,
+                            'user_id' => $user->id,
+                            'montant' => $nouveauTotal,
+                            'moyen_paiement' => $moyenPaiementReq === 'credit' ? 'especes' : $moyenPaiementReq,
+                            'reference_paiement' => $validated['numero_facture_fournisseur'] ?? $achat->numero_facture_fournisseur,
+                            'date_paiement' => $datePayInit,
+                            'note' => 'Règlement comptant réajusté',
+                        ]);
+                    }
+                } else {
+                    // Achat crédit / mixte / multi-paiements : préserver les paiements et écrêter l'excédent si total < payé
+                    $sumPaiements = round((float) $paiements->sum('montant'), 2);
+                    if ($sumPaiements > $nouveauTotal + 0.01) {
+                        $excess = round($sumPaiements - $nouveauTotal, 2);
+                        foreach ($paiements->sortByDesc('id') as $p) {
+                            if ($excess <= 0.005) {
+                                break;
+                            }
+                            $pAmt = round((float) $p->montant, 2);
+                            if ($pAmt <= $excess + 0.005) {
+                                $excess = round($excess - $pAmt, 2);
+                                $deletedPaiementIds[] = $p->id;
+                                $p->delete();
+                            } else {
+                                $p->update(['montant' => round($pAmt - $excess, 2)]);
+                                $excess = 0;
+                            }
+                        }
+                    } elseif ($paiements->isEmpty() && $typePaiementReq === 'mixte' && (float) ($validated['montant_paye'] ?? 0) > 0) {
+                        PaiementFournisseur::create([
+                            'commande_achat_id' => $achat->id,
+                            'fournisseur_id' => $validated['fournisseur_id'] ?? $achat->fournisseur_id,
+                            'boutique_id' => $boutiqueId,
+                            'user_id' => $user->id,
+                            'montant' => min($nouveauTotal, round((float) $validated['montant_paye'], 2)),
+                            'moyen_paiement' => $moyenPaiementReq === 'credit' ? 'especes' : $moyenPaiementReq,
+                            'reference_paiement' => $validated['numero_facture_fournisseur'] ?? $achat->numero_facture_fournisseur,
+                            'date_paiement' => $datePayInit,
+                            'note' => 'Acompte ajouté lors du réajustement',
+                        ]);
+                    } elseif ($paiements->isEmpty() && $typePaiementReq === 'comptant' && $nouveauTotal > 0) {
+                        PaiementFournisseur::create([
+                            'commande_achat_id' => $achat->id,
+                            'fournisseur_id' => $validated['fournisseur_id'] ?? $achat->fournisseur_id,
+                            'boutique_id' => $boutiqueId,
+                            'user_id' => $user->id,
+                            'montant' => $nouveauTotal,
+                            'moyen_paiement' => $moyenPaiementReq === 'credit' ? 'especes' : $moyenPaiementReq,
+                            'reference_paiement' => $validated['numero_facture_fournisseur'] ?? $achat->numero_facture_fournisseur,
+                            'date_paiement' => $datePayInit,
+                            'note' => 'Passage au comptant lors du réajustement',
+                        ]);
+                    }
+                }
+
+                // Mettre à jour fournisseur_id sur les paiements restants si le fournisseur a changé
+                $newFournId = $validated['fournisseur_id'] ?? null;
+                $achat->paiements()->update(['fournisseur_id' => $newFournId]);
+
+                $montantPaye = round((float) $achat->paiements()->sum('montant'), 2);
+                $montantRestant = max(0, round($nouveauTotal - $montantPaye, 2));
+                $countPaiementsRestants = $achat->paiements()->count();
+
+                if ($montantRestant <= 0.01) {
+                    $typePaiementFinal = ($countPaiementsRestants <= 1 && $typePaiementReq === 'comptant')
+                        ? 'comptant'
+                        : ($montantPaye > 0 ? 'mixte' : 'comptant');
+                } else {
+                    $typePaiementFinal = $montantPaye > 0 ? 'mixte' : 'credit';
+                }
+            }
+
+            // 4. Journaliser le réajustement
+            $ajustementsLog = is_array($achat->ajustements_log) ? $achat->ajustements_log : [];
+            $ajustementsLog[] = [
+                'date' => now()->toIso8601String(),
+                'user_id' => $user->id,
+                'user_name' => $user->name,
+                'type' => $ancienStatut === 'recu'
+                    ? 'reajustement_reception'
+                    : ($targetStatut === 'recu' ? 'reception_avec_ajustement' : 'modification_commande'),
+                'motif' => $motif !== '' ? $motif : 'Réajustement commande / réception',
+                'ancien_total' => $ancienTotal,
+                'nouveau_total' => $nouveauTotal,
+                'ancien_paye' => $ancienPaye,
+                'nouveau_paye' => $montantPaye,
+            ];
+
+            $achat->update([
+                'fournisseur_id' => $validated['fournisseur_id'] ?? null,
+                'entrepot_destination_id' => $entrepotDestId,
+                'vers_reserve' => $versReserve,
+                'numero_facture_fournisseur' => $validated['numero_facture_fournisseur'] ?? null,
+                'statut' => $targetStatut,
+                'type_paiement' => $typePaiementFinal,
+                'moyen_paiement' => $typePaiementFinal === 'credit' ? 'credit' : ($moyenPaiementReq === 'credit' ? 'especes' : $moyenPaiementReq),
+                'sous_total_ht' => round($sousTotalHt, 2),
+                'frais_transport' => $fraisTransport,
+                'frais_douane' => $fraisDouane,
+                'frais_manutention' => $fraisManutention,
+                'remise' => $remise,
+                'montant_total' => $nouveauTotal,
+                'montant_paye' => $montantPaye,
+                'montant_restant' => $montantRestant,
+                'date_commande' => $dateCommande,
+                'date_reception' => $dateReception,
+                'date_echeance' => $dateEcheance,
+                'note' => $validated['note'] ?? null,
+                'ventilation_json' => !empty($ventilationClean) ? $ventilationClean : null,
+                'ajustements_log' => $ajustementsLog,
+                'ajuste_at' => now(),
+            ]);
+
+            // 5. Resynchroniser la comptabilité SYSCOHADA (601 / 611 / 401 / trésorerie)
+            $comptaService->synchroniserComptaAchat(
+                $achat->fresh(['fournisseur', 'details', 'paiements']),
+                $deletedPaiementIds
+            );
+
+            foreach (array_unique($touchedDepots) as $tid) {
+                BoutiqueCacheService::bump((int) $tid, ['produits', 'dashboard']);
+            }
+
+            return $achat->fresh(self::ACHAT_RELATIONS);
+        });
+
+        return response()->json([
+            'message' => 'Achat réajusté avec succès : stocks, paiements et écritures SYSCOHADA synchronisés.',
+            'achat' => $achatMisAJour,
+        ], 200);
+    }
+
+    /**
+     * Modifier un règlement fournisseur existant et resynchroniser le compte 401 / trésorerie.
+     */
+    public function modifierPaiement(Request $request, $id, $paiementId)
+    {
+        /** @var \App\Models\User|null $user */
+        $user = Auth::user();
+        if (!$this->canViewOrPayAchats($user)) {
+            return response()->json([
+                'error' => "Accès refusé. Le réajustement des règlements fournisseurs n'est pas accessible à votre rôle."
+            ], 403);
+        }
+
+        $boutiqueId = $this->getBoutiqueId();
+        $achat = CommandeAchat::with(['paiements', 'fournisseur'])
+            ->where('boutique_id', $boutiqueId)
+            ->findOrFail($id);
+
+        if ($achat->statut === 'annule') {
+            return response()->json(['message' => 'Impossible de modifier un règlement sur une commande annulée.'], 422);
+        }
+
+        $validated = $request->validate([
+            'montant' => 'required|numeric|min:1',
+            'moyen_paiement' => 'required|string|max:40',
+            'reference_paiement' => 'nullable|string|max:120',
+            'date_paiement' => 'nullable|date',
+            'note' => 'nullable|string|max:255',
+            'motif' => 'nullable|string|max:255',
+        ]);
+
+        $comptaService = app(ComptaService::class);
+        $updatedAchat = DB::transaction(function () use ($achat, $paiementId, $user, $validated, $comptaService) {
+            $achat = CommandeAchat::with(['paiements', 'fournisseur'])->lockForUpdate()->findOrFail($achat->id);
+            $paiement = $achat->paiements()->findOrFail($paiementId);
+
+            $oldDate = $paiement->date_paiement ? Carbon::parse($paiement->date_paiement)->format('Y-m-d') : date('Y-m-d');
+            $newDate = !empty($validated['date_paiement'])
+                ? Carbon::parse($validated['date_paiement'])->format('Y-m-d')
+                : $oldDate;
+
+            try {
+                $comptaService->assertDateNonVerrouillee((int) $achat->boutique_id, $oldDate);
+                $comptaService->assertDateNonVerrouillee((int) $achat->boutique_id, $newDate);
+            } catch (\Exception $e) {
+                throw ValidationException::withMessages(['compta' => [$e->getMessage()]]);
+            }
+
+            $autresPayes = round((float) $achat->paiements()->where('id', '!=', $paiement->id)->sum('montant'), 2);
+            $maxAutorise = max(0, round((float) $achat->montant_total - $autresPayes, 2));
+            $nouveauMontant = round((float) $validated['montant'], 2);
+
+            if ($nouveauMontant > $maxAutorise + 0.05) {
+                throw ValidationException::withMessages([
+                    'montant' => [
+                        'Le montant dépasse le plafond autorisé (' . number_format($maxAutorise, 0, ',', ' ') . ' FCFA).'
+                    ],
+                ]);
+            }
+
+            $ancienMontant = round((float) $paiement->montant, 2);
+            $ancienPayeTotal = round((float) $achat->montant_paye, 2);
+
+            $paiement->update([
+                'montant' => $nouveauMontant,
+                'moyen_paiement' => $validated['moyen_paiement'],
+                'reference_paiement' => $validated['reference_paiement'] ?? null,
+                'date_paiement' => $newDate,
+                'note' => $validated['note'] ?? null,
+            ]);
+
+            $nouveauPayeTotal = round($autresPayes + $nouveauMontant, 2);
+            $nouveauRestant = max(0, round((float) $achat->montant_total - $nouveauPayeTotal, 2));
+            $nbPaiements = $achat->paiements()->count();
+
+            if ($nouveauRestant <= 0.01) {
+                $typePaiement = ($achat->type_paiement === 'comptant' && $nbPaiements === 1) ? 'comptant' : 'mixte';
+            } else {
+                $typePaiement = $nouveauPayeTotal > 0 ? 'mixte' : 'credit';
+            }
+
+            $motif = trim((string) ($validated['motif'] ?? ''));
+            $ajustementsLog = is_array($achat->ajustements_log) ? $achat->ajustements_log : [];
+            $ajustementsLog[] = [
+                'date' => now()->toIso8601String(),
+                'user_id' => $user->id,
+                'user_name' => $user->name,
+                'type' => 'reajustement_paiement',
+                'motif' => $motif !== '' ? $motif : "Modification règlement ({$ancienMontant} → {$nouveauMontant} F)",
+                'ancien_total' => round((float) $achat->montant_total, 2),
+                'nouveau_total' => round((float) $achat->montant_total, 2),
+                'ancien_paye' => $ancienPayeTotal,
+                'nouveau_paye' => $nouveauPayeTotal,
+            ];
+
+            $achat->update([
+                'montant_paye' => $nouveauPayeTotal,
+                'montant_restant' => $nouveauRestant,
+                'type_paiement' => $typePaiement,
+                'ajustements_log' => $ajustementsLog,
+                'ajuste_at' => now(),
+            ]);
+
+            $comptaService->synchroniserComptaAchat($achat->fresh(['fournisseur', 'details', 'paiements']));
+            BoutiqueCacheService::bump((int) $achat->boutique_id, ['dashboard']);
+
+            return $achat->fresh(self::ACHAT_RELATIONS);
+        });
+
+        return response()->json([
+            'message' => 'Règlement modifié et compte 401 resynchronisé avec succès.',
+            'achat' => $updatedAchat,
+        ], 200);
+    }
+
+    /**
+     * Annuler / supprimer un règlement fournisseur et réouvrir la dette 401 correspondante.
+     */
+    public function supprimerPaiement(Request $request, $id, $paiementId)
+    {
+        /** @var \App\Models\User|null $user */
+        $user = Auth::user();
+        if (!$this->canViewOrPayAchats($user)) {
+            return response()->json([
+                'error' => "Accès refusé. La suppression d'un règlement fournisseur n'est pas accessible à votre rôle."
+            ], 403);
+        }
+
+        $boutiqueId = $this->getBoutiqueId();
+        $achat = CommandeAchat::with(['paiements', 'fournisseur'])
+            ->where('boutique_id', $boutiqueId)
+            ->findOrFail($id);
+
+        if ($achat->statut === 'annule') {
+            return response()->json(['message' => 'Commande déjà annulée.'], 422);
+        }
+
+        $comptaService = app(ComptaService::class);
+        $updatedAchat = DB::transaction(function () use ($achat, $paiementId, $user, $request, $comptaService) {
+            $achat = CommandeAchat::with(['paiements', 'fournisseur'])->lockForUpdate()->findOrFail($achat->id);
+            $paiement = $achat->paiements()->findOrFail($paiementId);
+
+            $payDate = $paiement->date_paiement ? Carbon::parse($paiement->date_paiement)->format('Y-m-d') : date('Y-m-d');
+            try {
+                $comptaService->assertDateNonVerrouillee((int) $achat->boutique_id, $payDate);
+            } catch (\Exception $e) {
+                throw ValidationException::withMessages(['compta' => [$e->getMessage()]]);
+            }
+
+            $deletedId = (int) $paiement->id;
+            $montantSupprime = round((float) $paiement->montant, 2);
+            $ancienPayeTotal = round((float) $achat->montant_paye, 2);
+            $paiement->delete();
+
+            $nouveauPayeTotal = round((float) $achat->paiements()->sum('montant'), 2);
+            $nouveauRestant = max(0, round((float) $achat->montant_total - $nouveauPayeTotal, 2));
+            $typePaiement = $nouveauPayeTotal <= 0.01 ? 'credit' : 'mixte';
+
+            $motif = trim((string) $request->input('motif', ''));
+            $ajustementsLog = is_array($achat->ajustements_log) ? $achat->ajustements_log : [];
+            $ajustementsLog[] = [
+                'date' => now()->toIso8601String(),
+                'user_id' => $user->id,
+                'user_name' => $user->name,
+                'type' => 'annulation_paiement',
+                'motif' => $motif !== '' ? $motif : "Suppression d'un règlement de " . number_format($montantSupprime, 0, ',', ' ') . " F",
+                'ancien_total' => round((float) $achat->montant_total, 2),
+                'nouveau_total' => round((float) $achat->montant_total, 2),
+                'ancien_paye' => $ancienPayeTotal,
+                'nouveau_paye' => $nouveauPayeTotal,
+            ];
+
+            $achat->update([
+                'montant_paye' => $nouveauPayeTotal,
+                'montant_restant' => $nouveauRestant,
+                'type_paiement' => $typePaiement,
+                'ajustements_log' => $ajustementsLog,
+                'ajuste_at' => now(),
+            ]);
+
+            $comptaService->synchroniserComptaAchat(
+                $achat->fresh(['fournisseur', 'details', 'paiements']),
+                [$deletedId]
+            );
+            BoutiqueCacheService::bump((int) $achat->boutique_id, ['dashboard']);
+
+            return $achat->fresh(self::ACHAT_RELATIONS);
+        });
+
+        return response()->json([
+            'message' => 'Règlement supprimé : la dette 401 et la comptabilité ont été mises à jour.',
+            'achat' => $updatedAchat,
+        ], 200);
+    }
+
+    /**
+     * Construit la matrice de distribution de stock par dépôt et produit pour un achat donné.
+     *
+     * @param  array<int, array{produit_id:int, quantite:float, cout_revient_unitaire:float}>  $lines
+     * @param  array<int, array{boutique_id:int, pourcentage:float}>  $ventilation
+     * @return array<int, array<int, array{qte:float, reserve:float, cost_total:float}>>
+     */
+    private static function buildStockDistribution(array $lines, array $ventilation, bool $versReserve): array
+    {
+        $dist = [];
+        $nbCibles = count($ventilation);
+        if ($nbCibles === 0) {
+            return $dist;
+        }
+
+        $hybrideCache = [];
+        foreach ($lines as $line) {
+            $produitId = (int) $line['produit_id'];
+            $qteTotale = round((float) $line['quantite'], 3);
+            $coutUnit = max(0, (float) $line['cout_revient_unitaire']);
+            if ($qteTotale <= 0) {
+                continue;
+            }
+
+            $restant = $qteTotale;
+            foreach ($ventilation as $idx => $cible) {
+                $targetId = (int) ($cible['boutique_id'] ?? 0);
+                if ($targetId <= 0) {
+                    continue;
+                }
+                $pct = (float) ($cible['pourcentage'] ?? 0);
+                if ($idx === $nbCibles - 1) {
+                    $qteDest = round($restant, 3);
+                } else {
+                    $qteDest = round($qteTotale * ($pct / 100), 3);
+                    $restant = round($restant - $qteDest, 3);
+                }
+                if ($qteDest <= 0) {
+                    continue;
+                }
+
+                if (!array_key_exists($targetId, $hybrideCache)) {
+                    $type = Boutique::where('id', $targetId)->value('type_etablissement');
+                    $hybrideCache[$targetId] = ($type === 'hybride');
+                }
+                $toReserve = $versReserve && $hybrideCache[$targetId];
+
+                if (!isset($dist[$targetId][$produitId])) {
+                    $dist[$targetId][$produitId] = ['qte' => 0.0, 'reserve' => 0.0, 'cost_total' => 0.0];
+                }
+                $dist[$targetId][$produitId]['qte'] = round($dist[$targetId][$produitId]['qte'] + $qteDest, 3);
+                if ($toReserve) {
+                    $dist[$targetId][$produitId]['reserve'] = round($dist[$targetId][$produitId]['reserve'] + $qteDest, 3);
+                }
+                $dist[$targetId][$produitId]['cost_total'] = round($dist[$targetId][$produitId]['cost_total'] + ($qteDest * $coutUnit), 2);
+            }
+        }
+
+        return $dist;
     }
 
     /**

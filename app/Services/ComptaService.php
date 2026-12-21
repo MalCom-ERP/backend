@@ -2052,6 +2052,169 @@ class ComptaService
     }
 
     /**
+     * Resynchronise de façon idempotente toutes les écritures SYSCOHADA liées à un achat fournisseur
+     * (601 / 611 / 401 / Trésorerie) et à l'ensemble de ses règlements après réajustement.
+     *
+     * @param  array<int>  $deletedPaiementIds
+     */
+    public function synchroniserComptaAchat(CommandeAchat $achat, array $deletedPaiementIds = []): void
+    {
+        $achat->loadMissing(['fournisseur', 'paiements']);
+        $boutiqueId = (int) $achat->boutique_id;
+        $this->ensureSyscohadaSeeded();
+
+        $paiementsActifs = $achat->paiements
+            ->filter(fn ($p) => round((float) $p->montant, 2) > 0)
+            ->sortBy('id')
+            ->values();
+
+        $allPaiementIds = array_values(array_unique(array_filter(array_map(
+            'intval',
+            array_merge($achat->paiements->pluck('id')->all(), $deletedPaiementIds)
+        ))));
+
+        $ecritures = EcritureComptable::where('boutique_id', $boutiqueId)
+            ->where(function ($q) use ($achat, $allPaiementIds) {
+                $q->where(function ($sub) use ($achat) {
+                    $sub->whereIn('source_type', ['achat_fournisseur', 'acompte_fournisseur'])
+                        ->where('source_id', $achat->id);
+                });
+                if (!empty($allPaiementIds)) {
+                    $q->orWhere(function ($sub) use ($allPaiementIds) {
+                        $sub->where('source_type', 'paiement_fournisseur')
+                            ->whereIn('source_id', $allPaiementIds);
+                    });
+                }
+            })
+            ->get();
+
+        // Vérifier le verrouillage comptable avant toute suppression / recréation
+        $dateOp = $achat->date_reception
+            ? Carbon::parse($achat->date_reception)->format('Y-m-d')
+            : ($achat->date_commande ? Carbon::parse($achat->date_commande)->format('Y-m-d') : date('Y-m-d'));
+
+        try {
+            $this->assertDateNonVerrouillee($boutiqueId, $dateOp);
+            foreach ($ecritures as $ecriture) {
+                $this->assertDateNonVerrouillee($boutiqueId, Carbon::parse($ecriture->date_ecriture)->format('Y-m-d'));
+            }
+            foreach ($paiementsActifs as $paiement) {
+                $dp = $paiement->date_paiement
+                    ? Carbon::parse($paiement->date_paiement)->format('Y-m-d')
+                    : $dateOp;
+                $this->assertDateNonVerrouillee($boutiqueId, $dp);
+            }
+        } catch (\Exception $e) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'compta' => [$e->getMessage()],
+            ]);
+        }
+
+        $ecritureIds = $ecritures->pluck('id')->all();
+        if (!empty($ecritureIds)) {
+            LigneEcriture::whereIn('ecriture_id', $ecritureIds)->delete();
+            EcritureComptable::whereIn('id', $ecritureIds)->delete();
+        }
+
+        if ($achat->statut !== 'recu') {
+            return;
+        }
+
+        $achatsMarchandises = max(0, round((float) $achat->sous_total_ht - (float) $achat->remise, 2));
+        $fraisApproche = max(0, round(
+            (float) $achat->frais_transport + (float) $achat->frais_douane + (float) $achat->frais_manutention,
+            2
+        ));
+        if ((float) $achat->sous_total_ht < (float) $achat->remise && $fraisApproche > 0) {
+            $excedentRemise = (float) $achat->remise - (float) $achat->sous_total_ht;
+            $fraisApproche = max(0, round($fraisApproche - $excedentRemise, 2));
+        }
+
+        $totalFacture = round($achatsMarchandises + $fraisApproche, 2);
+        if ($totalFacture <= 0) {
+            return;
+        }
+
+        $fournisseurNom = $achat->fournisseur
+            ? ($achat->fournisseur->entreprise ?: $achat->fournisseur->nom)
+            : 'Fournisseur divers';
+
+        $libelleBase = "Achat {$achat->reference} - {$fournisseurNom}";
+        if (!empty($achat->numero_facture_fournisseur)) {
+            $libelleBase .= " (Fact. {$achat->numero_facture_fournisseur})";
+        }
+
+        $lignes = [];
+        if ($achatsMarchandises > 0) {
+            $lignes[] = [
+                'numero' => '601',
+                'debit' => $achatsMarchandises,
+                'credit' => 0,
+                'libelle' => $libelleBase,
+            ];
+        }
+        if ($fraisApproche > 0) {
+            $lignes[] = [
+                'numero' => '611',
+                'debit' => $fraisApproche,
+                'credit' => 0,
+                'libelle' => "Frais d'approche - {$achat->reference}",
+            ];
+        }
+
+        $isSingleCashPurchase = $achat->type_paiement === 'comptant'
+            && $paiementsActifs->count() <= 1
+            && (float) $achat->montant_restant <= 0.01;
+
+        if ($isSingleCashPurchase) {
+            $moyen = $paiementsActifs->first()?->moyen_paiement
+                ?: ($achat->moyen_paiement === 'credit' ? 'especes' : $achat->moyen_paiement);
+            $treso = $this->resolveCompteTresorerie($moyen);
+            $lignes[] = [
+                'numero' => $treso['numero'],
+                'debit' => 0,
+                'credit' => $totalFacture,
+                'libelle' => "Règlement comptant {$achat->reference} ({$treso['label']})",
+            ];
+
+            $this->createEcriture(
+                $boutiqueId,
+                'AC',
+                $dateOp,
+                $libelleBase,
+                $lignes,
+                'achat_fournisseur',
+                $achat->id,
+                $achat->user_id
+            );
+            return;
+        }
+
+        // Cas crédit, mixte ou paiements multiples : constatation dette 401 puis chaque règlement individuel
+        $lignes[] = [
+            'numero' => '401',
+            'debit' => 0,
+            'credit' => $totalFacture,
+            'libelle' => "Dette fournisseur - {$libelleBase}",
+        ];
+
+        $this->createEcriture(
+            $boutiqueId,
+            'AC',
+            $dateOp,
+            $libelleBase,
+            $lignes,
+            'achat_fournisseur',
+            $achat->id,
+            $achat->user_id
+        );
+
+        foreach ($paiementsActifs as $paiement) {
+            $this->enregistrerPaiementFournisseur($paiement, $achat);
+        }
+    }
+
+    /**
      * Enregistrer les écritures comptables SYSCOHADA d'une fournée de boulangerie ou d'une déclaration de rassis.
      */
     public function enregistrerFournee(Fournee $fournee): void

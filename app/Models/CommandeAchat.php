@@ -35,6 +35,8 @@ class CommandeAchat extends Model
         'numero_facture_fournisseur',
         'note',
         'ventilation_json',
+        'ajustements_log',
+        'ajuste_at',
     ];
 
     protected $casts = [
@@ -51,6 +53,8 @@ class CommandeAchat extends Model
         'date_reception' => 'datetime',
         'vers_reserve' => 'boolean',
         'ventilation_json' => 'array',
+        'ajustements_log' => 'array',
+        'ajuste_at' => 'datetime',
     ];
 
     public function boutique()

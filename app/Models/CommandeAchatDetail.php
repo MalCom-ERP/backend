@@ -26,10 +26,10 @@ class CommandeAchatDetail extends Model
     ];
 
     protected $casts = [
-        'quantite_conditionnement' => 'integer',
-        'nombre_colis' => 'integer',
-        'quantite_commandee' => 'integer',
-        'quantite_recue' => 'integer',
+        'quantite_conditionnement' => 'float',
+        'nombre_colis' => 'float',
+        'quantite_commandee' => 'float',
+        'quantite_recue' => 'float',
         'prix_achat_unitaire' => 'float',
         'frais_approche_unitaire' => 'float',
         'cout_revient_unitaire' => 'float',
