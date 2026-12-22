@@ -111,6 +111,9 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
         Route::delete('anneeVente/{id}', [AnneeController::class, 'destroy']);
 
         // Factures
+        // Factures & Modèles Documentaires (doit précéder facturations/{annee?})
+        Route::get('facturations/configuration', [FactureController::class, 'getConfiguration']);
+        Route::put('facturations/configuration', [FactureController::class, 'updateConfiguration']);
         Route::get('facturations/{annee?}', [FactureController::class, 'index']);
         Route::get('facture/{id}', [FactureController::class, 'detailFacture']);
 
@@ -210,6 +213,7 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
 
         // PDF Generation Routes
         Route::post('/pdf/generate', [App\Http\Controllers\PdfController::class, 'generatePdf']);
+        Route::post('/pdf/sample', [App\Http\Controllers\PdfController::class, 'samplePdf']);
         Route::get('/pdf/preview/{type}/{id}', [App\Http\Controllers\PdfController::class, 'previewPdf']);
 
         // Daily Reports & Caisse Routes (Axe 4)

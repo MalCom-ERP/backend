@@ -3,59 +3,24 @@
 @section('title', 'Historique & Synthèse des Ventes')
 
 @section('fixed_footer')
-    <div class="doc-footer-fixed">
-        <div>
-            <strong>{{ $boutique->nom ?? 'MalCom' }}</strong> &bull;
-            Journal officiel des ventes généré le {{ now()->format('d/m/Y à H:i') }}
-        </div>
-    </div>
+    @include('pdf.partials.footer', ['extraNote' => 'Journal officiel des ventes généré le ' . now()->format('d/m/Y à H:i')])
 @endsection
 
 @section('content')
-    <table class="header-table">
-        <tr>
-            <td style="width: 58%;">
-                <div style="font-size: 14pt; font-weight: 900; color: #0f172a; text-transform: uppercase;">
-                    {{ $boutique->nom ?? 'MALCOM COMMERCE' }}
-                </div>
-                <div style="font-size: 7.5pt; color: #4f46e5; font-weight: bold; text-transform: uppercase; letter-spacing: 0.8px; margin-top: 2px;">
-                    Journal des Ventes &amp; Synthèse de Période
-                </div>
-                <div style="font-size: 8pt; color: #475569; margin-top: 4px;">
-                    {{ $boutique->adresse ?? '---' }} | Tél : {{ $boutique->telephone ?? '---' }}
-                </div>
-            </td>
-            <td style="width: 42%; text-align: right;">
-                <div class="doc-title-badge">HISTORIQUE VENTES</div>
-                <table style="width: 100%; border: none; font-size: 7.5pt; margin-top: 4px;">
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1px 4px;">Période :</td>
-                        <td style="text-align: right; font-weight: bold; color: #0f172a;">
-                            @if (!empty($filters['start_date']) || !empty($filters['end_date']))
-                                {{ $filters['start_date'] ? \Carbon\Carbon::parse($filters['start_date'])->format('d/m/Y') : '...' }}
-                                &rarr;
-                                {{ $filters['end_date'] ? \Carbon\Carbon::parse($filters['end_date'])->format('d/m/Y') : '...' }}
-                            @elseif (!empty($filters['annee']))
-                                Année {{ $filters['annee'] }}
-                            @else
-                                Toutes les ventes
-                            @endif
-                        </td>
-                    </tr>
-                    @if (!empty($filters['status']))
-                        <tr>
-                            <td style="text-align: right; color: #64748b; padding: 1px 4px;">Statut :</td>
-                            <td style="text-align: right; font-weight: bold;">{{ strtoupper($filters['status']) }}</td>
-                        </tr>
-                    @endif
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1px 4px;">Édité le :</td>
-                        <td style="text-align: right;">{{ now()->format('d/m/Y H:i') }}</td>
-                    </tr>
-                </table>
-            </td>
-        </tr>
-    </table>
+    @php
+        $periodeHist = (!empty($filters['start_date']) || !empty($filters['end_date']))
+            ? (($filters['start_date'] ? \Carbon\Carbon::parse($filters['start_date'])->format('d/m/Y') : '...') . ' → ' . ($filters['end_date'] ? \Carbon\Carbon::parse($filters['end_date'])->format('d/m/Y') : '...'))
+            : (!empty($filters['annee']) ? 'Année ' . $filters['annee'] : 'Toutes les ventes');
+    @endphp
+    @include('pdf.partials.header', [
+        'docTitle' => 'HISTORIQUE VENTES',
+        'subtitleOverride' => 'Journal des Ventes & Synthèse de Période',
+        'metaRows' => array_values(array_filter([
+            ['label' => 'Période', 'value' => $periodeHist],
+            !empty($filters['status']) ? ['label' => 'Statut', 'value' => strtoupper($filters['status'])] : null,
+            ['label' => 'Édité le', 'value' => now()->format('d/m/Y H:i')],
+        ])),
+    ])
 
     {{-- Cartes de synthèse --}}
     <table style="width: 100%; border-collapse: separate; border-spacing: 6px; margin: 10px -6px 12px -6px;">

@@ -2,13 +2,166 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Boutique;
 use App\Models\Facture;
+use App\Support\DocumentTheme;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Http\Request;
 
 class FactureController extends Controller
 {
+    /**
+     * Retourne la configuration de facturation et le catalogue des 6 modèles documentaires
+     * pour la boutique actuellement connectée.
+     */
+    public function getConfiguration(Request $request)
+    {
+        $boutiqueId = $request->input('boutique_id') ?: $this->getBoutiqueId();
+        $boutique = $boutiqueId
+            ? Boutique::with('nature')->find($boutiqueId)
+            : $this->getActiveBoutique()?->load('nature');
+
+        if (!$boutique) {
+            return response()->json(['message' => 'Boutique non identifiée'], 400);
+        }
+
+        $boutique->logo = $boutique->getEffectiveLogo();
+        $docTheme = DocumentTheme::fromBoutique($boutique);
+
+        return response()->json([
+            'boutique' => $boutique,
+            'doc_theme' => $docTheme,
+            'models' => DocumentTheme::catalog(),
+            'group_count' => count($boutique->getRootBoutique()->getGroupBoutiqueIds()),
+        ], 200);
+    }
+
+    /**
+     * Met à jour le modèle de facture et la charte documentaire globale de la boutique active
+     * (appliquée à tous les documents PDF générés par l'application).
+     */
+    public function updateConfiguration(Request $request)
+    {
+        $user = Auth::user();
+        $role = strtolower(trim((string) ($user?->role ?? '')));
+        if (!in_array($role, ['admin', 'admin1', 'super_admin', 'comptable', 'gestionnaire'], true)) {
+            return response()->json([
+                'message' => "Accès refusé. La personnalisation des modèles de facturation est réservée à l'administrateur, au comptable ou au gestionnaire."
+            ], 403);
+        }
+
+        $boutiqueId = $request->input('boutique_id') ?: $this->getBoutiqueId();
+        $boutique = $boutiqueId
+            ? Boutique::with('nature')->find($boutiqueId)
+            : $this->getActiveBoutique()?->load('nature');
+
+        if (!$boutique) {
+            return response()->json(['message' => 'Boutique non identifiée'], 400);
+        }
+
+        $validated = $request->validate([
+            'modele_facture' => 'required|string|in:default,carnet_uemoa,corporate_bandeau,minimal_swiss,industriel_grille,prestige_or',
+            'format_facture' => 'nullable|string|in:A4,A5,80mm',
+            'devise' => 'nullable|string|max:16',
+            'couleur_principale' => 'nullable|string|max:20',
+            'couleur_secondaire' => 'nullable|string|max:20',
+            'description_facture' => 'nullable|string|max:500',
+            'footer_facture' => 'nullable|string|max:1000',
+            'footer_bordereau' => 'nullable|string|max:1000',
+            'footer_recu' => 'nullable|string|max:1000',
+            'adresse' => 'nullable|string|max:255',
+            'telephone' => 'nullable|string|max:80',
+            'email' => 'nullable|email|max:255',
+            'numero_nif' => 'nullable|string|max:80',
+            'numero_rccm' => 'nullable|string|max:120',
+            'compte_bancaire' => 'nullable|string|max:180',
+            'facture_config' => 'nullable|array',
+            'apply_to_group' => 'nullable|boolean',
+        ]);
+
+        $existingConfig = is_array($boutique->facture_config) ? $boutique->facture_config : [];
+        $incomingConfig = is_array($validated['facture_config'] ?? null) ? $validated['facture_config'] : [];
+        $mergedConfig = array_merge($existingConfig, $incomingConfig);
+
+        // Conserve les couleurs personnalisées par modèle pour tous les modèles (1 à 6)
+        $existingPalettes = is_array($existingConfig['palette_par_modele'] ?? null) ? $existingConfig['palette_par_modele'] : [];
+        $incomingPalettes = is_array($incomingConfig['palette_par_modele'] ?? null) ? $incomingConfig['palette_par_modele'] : [];
+        $mergedPalettes = array_merge($existingPalettes, $incomingPalettes);
+        $targetModele = $validated['modele_facture'];
+        if ($request->filled('couleur_principale') || $request->filled('couleur_secondaire')) {
+            $currentPalette = is_array($mergedPalettes[$targetModele] ?? null) ? $mergedPalettes[$targetModele] : [];
+            if ($request->filled('couleur_principale')) {
+                $currentPalette['primary'] = trim((string) $validated['couleur_principale']);
+            }
+            if ($request->filled('couleur_secondaire')) {
+                $currentPalette['secondary'] = trim((string) $validated['couleur_secondaire']);
+            }
+            $mergedPalettes[$targetModele] = $currentPalette;
+            $mergedConfig['utiliser_couleurs_modele'] = false;
+        }
+        $mergedConfig['palette_par_modele'] = $mergedPalettes;
+
+        $updateData = [
+            'modele_facture' => $targetModele,
+            'facture_config' => $mergedConfig,
+        ];
+
+        foreach ([
+            'format_facture', 'devise', 'couleur_principale', 'couleur_secondaire',
+            'description_facture', 'footer_facture', 'footer_bordereau', 'footer_recu',
+            'adresse', 'telephone', 'email', 'numero_nif', 'numero_rccm', 'compte_bancaire',
+        ] as $field) {
+            if ($request->has($field)) {
+                $updateData[$field] = $validated[$field];
+            }
+        }
+
+        $boutique->update($updateData);
+
+        $applyToGroup = $request->boolean('apply_to_group', false);
+        if ($applyToGroup && in_array($role, ['admin', 'admin1', 'super_admin'], true)) {
+            $groupIds = $boutique->getRootBoutique()->getGroupBoutiqueIds();
+            $otherIds = array_values(array_filter($groupIds, fn ($id) => (int) $id !== (int) $boutique->id));
+            if (!empty($otherIds)) {
+                $sharedFields = array_intersect_key($updateData, array_flip([
+                    'modele_facture', 'format_facture', 'devise',
+                    'couleur_principale', 'couleur_secondaire',
+                    'footer_facture', 'footer_bordereau', 'footer_recu',
+                    'numero_nif', 'numero_rccm', 'compte_bancaire',
+                ]));
+                $sharedConfigKeys = [
+                    'utiliser_couleurs_modele', 'palette_par_modele', 'afficher_montant_lettres',
+                    'afficher_lignes_vides', 'nb_lignes_carnet',
+                    'libelle_signature_client', 'libelle_signature_boutique',
+                    'conditions_vente', 'ville_pays',
+                ];
+                $sharedConfig = array_intersect_key($mergedConfig, array_flip($sharedConfigKeys));
+                foreach (Boutique::whereIn('id', $otherIds)->get() as $other) {
+                    $otherCfg = is_array($other->facture_config) ? $other->facture_config : [];
+                    $otherPalettes = is_array($otherCfg['palette_par_modele'] ?? null) ? $otherCfg['palette_par_modele'] : [];
+                    $mergedOther = array_merge($otherCfg, $sharedConfig);
+                    $mergedOther['palette_par_modele'] = array_merge($otherPalettes, $mergedPalettes);
+                    $other->update(array_merge($sharedFields, [
+                        'facture_config' => $mergedOther,
+                    ]));
+                }
+            }
+        }
+
+        $boutique = $boutique->fresh(['nature']);
+        $boutique->logo = $boutique->getEffectiveLogo();
+        $docTheme = DocumentTheme::fromBoutique($boutique);
+
+        return response()->json([
+            'message' => $applyToGroup
+                ? 'Modèle et charte documentaire appliqués à tout le groupe !'
+                : 'Modèle de facturation et charte enregistrés avec succès !',
+            'boutique' => $boutique,
+            'doc_theme' => $docTheme,
+        ], 200);
+    }
+
     /**
      * Display a listing of the resource.
      */
@@ -17,16 +170,21 @@ class FactureController extends Controller
         $boutique_id = $this->getBoutiqueId();
 
         $query = DB::table('factures as f')
-            ->join('clients as c', 'c.id', '=', 'f.client_id')
+            ->leftJoin('clients as c', 'c.id', '=', 'f.client_id')
+            ->leftJoin('facture_ventes as fv', 'fv.facture_id', '=', 'f.id')
+            ->leftJoin('detail_ventes as dv', 'dv.vente_id', '=', 'fv.vente_id')
             ->where('f.boutique_id', $boutique_id)
+            ->groupBy('f.id', 'c.nom', 'c.telephone', 'f.montant_total', 'f.statut', 'f.date_facturation', 'f.created_at')
             ->select(
                 'f.id as idFacture',
-                'c.nom as nomClient',
+                DB::raw("COALESCE(c.nom, 'CLIENT DE PASSAGE') as nomClient"),
                 'c.telephone as telClient',
                 'f.montant_total as montant',
                 'f.statut',
                 'f.date_facturation as dateVente',
-                'f.created_at'
+                'f.created_at',
+                DB::raw('COALESCE(SUM(dv.quantite), 0) as quantite'),
+                DB::raw('MIN(fv.vente_id) as idVente')
             );
 
         $selectedYear = $annee ?: $request->annee;
@@ -111,6 +269,8 @@ class FactureController extends Controller
         $monnaieRendue = $firstVente ? ($firstVente->monnaie_rendue ?? 0) : 0;
         $nomCaissier = ($firstVente && $firstVente->user) ? $firstVente->user->name : 'Caissier';
 
+        $docTheme = DocumentTheme::fromBoutique($boutique);
+
         $response = [
             'nomClient' => $nomClient,
             'numeroClient' => $numeroClient,
@@ -128,15 +288,27 @@ class FactureController extends Controller
             'nomCaissier' => $nomCaissier,
             'footerFacture' => $footerFacture,
             'descriptionFacture' => $descriptionFacture,
-            'couleurPrincipale' => $couleurPrincipale,
-            'couleurSecondaire' => $couleurSecondaire,
+            'couleurPrincipale' => $docTheme['primary'],
+            'couleurSecondaire' => $docTheme['secondary'],
             'logo' => $logo,
             'nomBoutique' => $nomBoutique,
             'statut' => $statut,
             'adresseBoutique' => $adresseBoutique,
             'telephoneBoutique' => $telephoneBoutique,
+            'telephoneSecondaireBoutique' => $docTheme['telephone_secondaire'],
+            'complementAdresseBoutique' => $docTheme['complement_adresse'],
+            'villePaysBoutique' => $docTheme['ville_pays'],
+            'emailBoutique' => $docTheme['email'],
             'nifBoutique' => $boutique->nif ?? '',
             'rccmBoutique' => $boutique->rccm ?? '',
+            'compteBancaire' => $boutique->compte_bancaire ?? '',
+            'modeleFacture' => $docTheme['modele'],
+            'formatFacture' => $docTheme['format'],
+            'devise' => $docTheme['devise'],
+            'sigleBoutique' => $docTheme['sigle'],
+            'sloganBoutique' => $docTheme['slogan'],
+            'factureConfig' => $docTheme,
+            'montantEnLettres' => DocumentTheme::montantEnLettres((float) $montantTotal, $docTheme['devise']),
             'produitAchat' => $produitAchat
         ];
 

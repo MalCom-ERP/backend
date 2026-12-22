@@ -3,45 +3,18 @@
 @section('title', 'Rapport de Clôture & Caisse Journalière')
 
 @section('fixed_footer')
-    <div class="doc-footer-fixed">
-        <div><strong>{{ $boutique->nom ?? 'MalCom' }}</strong> • Rapport de caisse officiel généré par MalCom Cloud v2.0</div>
-    </div>
+    @include('pdf.partials.footer', ['extraNote' => 'Rapport de caisse officiel généré par MalCom Cloud v2.0'])
 @endsection
 
 @section('content')
-    <!-- Header -->
-    <table class="header-table">
-        <tr>
-            <td style="width: 58%;">
-                <div style="font-size: 15pt; font-weight: 900; color: #0f172a; text-transform: uppercase; letter-spacing: 0.5px;">
-                    {{ $boutique->nom ?? 'MALCOM COMMERCE' }}
-                </div>
-                <div style="font-size: 7.5pt; color: #d97706; font-weight: bold; text-transform: uppercase; letter-spacing: 1px; margin-top: 2px;">
-                    Clôture de Caisse & Audit Financier Journalier
-                </div>
-                <div style="font-size: 8pt; color: #475569; margin-top: 4px;">
-                    {{ $boutique->adresse ?? '---' }} | Tél : {{ $boutique->telephone ?? '---' }}
-                </div>
-            </td>
-            <td style="width: 42%; text-align: right;">
-                <div class="doc-title-badge">
-                    RAPPORT DE CAISSE
-                </div>
-                <table style="width: 100%; border: none; font-size: 8pt; margin-top: 2px;">
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1px 4px;">Journée comptable :</td>
-                        <td style="text-align: right; font-weight: 900; color: #0f172a;">
-                            {{ \Carbon\Carbon::parse($date)->format('d/m/Y') }}
-                        </td>
-                    </tr>
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1px 4px;">Édition du rapport :</td>
-                        <td style="text-align: right; font-weight: bold; color: #475569;">{{ date('d/m/Y H:i') }}</td>
-                    </tr>
-                </table>
-            </td>
-        </tr>
-    </table>
+    @include('pdf.partials.header', [
+        'docTitle' => 'RAPPORT DE CAISSE',
+        'subtitleOverride' => 'Clôture de Caisse & Audit Financier Journalier',
+        'metaRows' => [
+            ['label' => 'Journée comptable', 'value' => \Carbon\Carbon::parse($date)->format('d/m/Y')],
+            ['label' => 'Édition du rapport', 'value' => date('d/m/Y H:i')],
+        ],
+    ])
 
     <!-- Executive KPI Row -->
     <table style="width: 100%; border-collapse: separate; border-spacing: 6px 0; margin-bottom: 12px;">

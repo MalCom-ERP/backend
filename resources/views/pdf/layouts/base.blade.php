@@ -4,10 +4,16 @@
     <meta charset="UTF-8">
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8"/>
     <title>@yield('title', 'Document Officiel')</title>
+    @php
+        $docTheme = $docTheme ?? \App\Support\DocumentTheme::fromBoutique($boutique ?? null);
+        $brandPrimary = $docTheme['primary'];
+        $brandSecondary = $docTheme['secondary'];
+        $paperSizePage = $paperSize ?? 'A4';
+    @endphp
     <style>
         @page {
-            margin: @yield('page_margin', '16mm 18mm 46mm 18mm');
-            size: A4 @yield('orientation', 'portrait');
+            margin: @yield('page_margin', '12mm 15mm 22mm 15mm');
+            size: {{ $paperSizePage }} @yield('orientation', 'portrait');
         }
 
         *, *::before, *::after {
@@ -100,11 +106,7 @@
             padding: 0;
         }
 
-        @php
-            $brandPrimary = !empty($boutique->couleur_principale) ? $boutique->couleur_principale : '#0f172a';
-            $brandSecondary = !empty($boutique->couleur_secondaire) ? $boutique->couleur_secondaire : '#4f46e5';
-        @endphp
-
+        /* Brand palette resolved from active DocumentTheme */
         .doc-title-badge {
             font-size: 14pt;
             font-weight: 900;
@@ -234,13 +236,19 @@
             color: #0f172a;
         }
 
-        /* Signatures block pinned at bottom of the last page */
-        .signatures-pinned-bottom {
-            position: absolute;
-            bottom: -36mm;
-            left: 0;
-            right: 0;
+        /* Signatures block in normal flow at end of last page (DomPDF multi-page safe) */
+        .doc-closing-block {
+            page-break-inside: avoid;
+            margin-top: 8px;
             width: 100%;
+        }
+
+        .signatures-pinned-bottom {
+            position: static;
+            margin-top: 16px;
+            margin-bottom: 6px;
+            width: 100%;
+            page-break-inside: avoid;
         }
 
         .signatures-table {
@@ -253,7 +261,7 @@
         .signatures-table td {
             width: 50%;
             border: none;
-            padding: 0 15px;
+            padding: 0 14px 4px 14px;
             text-align: center;
             vertical-align: top;
             background-color: transparent;
@@ -268,15 +276,15 @@
         }
 
         .signature-line {
-            margin: 24px auto 0;
-            width: 160px;
+            margin: 58px auto 0;
+            width: 170px;
             border-bottom: 1px solid #cbd5e1;
         }
 
         /* Fixed footer on all pages */
         .doc-footer-fixed {
             position: fixed;
-            bottom: -44mm;
+            bottom: -15mm;
             left: 0;
             right: 0;
             text-align: center;
@@ -304,6 +312,8 @@
         }
 
         .no-break { page-break-inside: avoid; }
+
+        @include('pdf.partials.theme_styles')
     </style>
     @yield('styles')
 </head>

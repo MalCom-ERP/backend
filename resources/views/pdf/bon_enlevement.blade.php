@@ -3,13 +3,15 @@
 @section('title', 'Bon d\'Enlèvement N° ' . $bon->reference)
 
 @section('fixed_footer')
-    <div class="doc-footer-fixed">
-        <div><strong>{{ $boutique->nom ?? 'MalCom' }}</strong> • {{ $boutique->footer_bordereau ?? 'Bon officiel d\'enlèvement et de sortie de marchandises • Conforme MalCom' }}</div>
-    </div>
+    @include('pdf.partials.footer', [
+        'extraNote' => $boutique->footer_bordereau ?? "Bon officiel d'enlèvement et de sortie de marchandises • Conforme MalCom"
+    ])
 @endsection
 
 @section('content')
     @php
+        $docTheme = $docTheme ?? \App\Support\DocumentTheme::fromBoutique($boutique ?? null);
+        $activeModele = $docTheme['modele'] ?? 'default';
         $statutLabel = match($bon->statut) {
             'livre' => 'LIVRÉ / ENLEVÉ',
             'partiel' => 'ENLÈVEMENT PARTIEL',
@@ -26,99 +28,73 @@
         $entrepot = $bon->entrepot ?: $emetteur;
     @endphp
 
-    <!-- Official Header -->
-    <table class="header-table">
-        <tr>
-            <td style="width: 56%;">
-                @if(!empty($emetteur->logo))
-                    <div style="margin-bottom: 6px;">
-                        <img src="{{ $emetteur->logo }}" style="max-height: 44px; max-width: 150px; object-fit: contain;">
-                    </div>
-                @endif
-                <div style="font-size: 14pt; font-weight: 900; color: {{ !empty($emetteur->couleur_principale) ? $emetteur->couleur_principale : '#0f172a' }}; text-transform: uppercase; letter-spacing: 0.5px;">
-                    {{ $emetteur->nom ?? 'MALCOM COMMERCE' }}
-                </div>
-                <div style="font-size: 7.5pt; color: {{ !empty($emetteur->couleur_secondaire) ? $emetteur->couleur_secondaire : '#4f46e5' }}; font-weight: bold; text-transform: uppercase; letter-spacing: 0.8px; margin-top: 2px;">
-                    Bon d'Enlèvement &amp; Ordre de Sortie Dépôt
-                </div>
-                <div style="font-size: 7.5pt; color: #64748b; margin-top: 5px; line-height: 1.4;">
-                    @if(!empty($emetteur->adresse)) <div>{{ $emetteur->adresse }}</div> @endif
-                    <div>Tél : {{ $emetteur->telephone ?? 'Non renseigné' }} @if(!empty($emetteur->email)) | Email : {{ $emetteur->email }} @endif</div>
-                </div>
-            </td>
-            <td style="width: 44%; text-align: right;">
-                <div class="doc-title-badge">
-                    BON D'ENLÈVEMENT
-                </div>
-                <table style="width: 100%; border: none; font-size: 7.5pt; margin-top: 5px;">
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1.5px 4px;">Référence Bon :</td>
-                        <td style="text-align: right; font-weight: 800; color: #0f172a; padding: 1.5px 0;">
-                            {{ $bon->reference }}
-                        </td>
-                    </tr>
-                    @if($bon->vente_id)
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1.5px 4px;">Vente Associée :</td>
-                        <td style="text-align: right; font-weight: 700; color: #0f172a; padding: 1.5px 0;">
-                            #{{ str_pad($bon->vente_id, 5, '0', STR_PAD_LEFT) }}
-                        </td>
-                    </tr>
-                    @endif
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1.5px 4px;">Date d'Émission :</td>
-                        <td style="text-align: right; font-weight: 600; color: #0f172a; padding: 1.5px 0;">
-                            {{ \Carbon\Carbon::parse($bon->date_emission ?? $bon->created_at)->format('d/m/Y H:i') }}
-                        </td>
-                    </tr>
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1.5px 4px;">Statut Retrait :</td>
-                        <td style="text-align: right; padding: 1.5px 0;">
-                            <span class="badge {{ $statutClass }}">{{ $statutLabel }}</span>
-                        </td>
-                    </tr>
-                </table>
-            </td>
-        </tr>
-    </table>
+    @if($activeModele === 'carnet_uemoa')
+        @php
+            $carnetItems = [];
+            $totQ = 0;
+            foreach ($bon->details as $det) {
+                $totQ += (float) $det->quantite_commandee;
+                $carnetItems[] = [
+                    'qty' => $det->quantite_commandee,
+                    'label' => $det->produit->nom ?? 'Article',
+                    'sub' => 'Dépôt : ' . ($entrepot->nom ?? ''),
+                    'obs' => 'Livré: ' . $det->quantite_livree,
+                ];
+            }
+        @endphp
+        @include('pdf.partials.carnet_commercial', [
+            'carnetTitle' => "BON D'ENLÈVEMENT N°",
+            'carnetNumber' => $bon->reference,
+            'carnetDate' => \Carbon\Carbon::parse($bon->date_emission ?? $bon->created_at)->format('d/m/Y'),
+            'carnetPartyLabel' => 'Client / Porteur :',
+            'carnetPartyName' => ($bon->client && $bon->client->nom !== 'ANONYME') ? $bon->client->nom : ($bon->recepteur_nom ?: 'CLIENT / PORTEUR'),
+            'carnetPartyAddress' => $entrepot->adresse ?? '',
+            'carnetPartyPhone' => $bon->recepteur_telephone ?: ($bon->client->telephone ?? ''),
+            'carnetItems' => $carnetItems,
+            'carnetShowPrices' => false,
+            'carnetTotalQty' => $totQ,
+            'carnetSigLeft' => 'DÉCHARGE CLIENT / CHAUFFEUR',
+            'carnetSigRight' => 'VISA MAGASINIER',
+        ])
+    @else
+    @php
+        $beMetaRows = [
+            ['label' => 'Référence Bon', 'value' => $bon->reference],
+            ['label' => "Date d'Émission", 'value' => \Carbon\Carbon::parse($bon->date_emission ?? $bon->created_at)->format('d/m/Y H:i')],
+            ['label' => 'Statut Retrait', 'value' => '<span class="badge ' . $statutClass . '">' . $statutLabel . '</span>', 'is_html' => true],
+        ];
+        $bePartyLines = [
+            'Porteur / Réceptionnaire : <strong>' . e($bon->recepteur_nom ?: 'Non renseigné') . '</strong>',
+            'Téléphone : ' . e($bon->recepteur_telephone ?: ($bon->client->telephone ?? 'Non renseigné')),
+        ];
+        if (!empty($bon->chauffeur_immatriculation)) {
+            $bePartyLines[] = 'Véhicule / Plaque : <strong>' . e($bon->chauffeur_immatriculation) . '</strong>';
+        }
+        if ($bon->validePar) {
+            $bePartyLines[] = 'Validé en dépôt par : <strong>' . e($bon->validePar->name) . '</strong> (' . \Carbon\Carbon::parse($bon->date_enlevement)->format('d/m/Y H:i') . ')';
+        }
+        $beDetailsRows = [
+            ['label' => 'Dépôt / Entrepôt', 'value' => $entrepot->nom],
+            ['label' => 'Adresse dépôt', 'value' => $entrepot->adresse ?: 'Non précisée'],
+            ['label' => 'Contact dépôt', 'value' => $entrepot->telephone ?: 'Non précisé'],
+            ['label' => 'Émis par', 'value' => ($bon->user->name ?? 'Caisse') . ' (' . $emetteur->nom . ')'],
+        ];
+    @endphp
+    @include('pdf.partials.header', [
+        'docTitle' => "BON D'ENLÈVEMENT",
+        'docNumber' => $activeModele === 'default' ? null : $bon->reference,
+        'metaRows' => $beMetaRows,
+        'hideHeaderMeta' => ($activeModele === 'minimal_swiss'),
+    ])
 
-    <!-- Warehouse & Receiver Info -->
-    <table class="info-card-table">
-        <tr>
-            <td style="width: 48%; padding-right: 12px;">
-                <div class="info-card">
-                    <div class="info-card-title">DÉPÔT / ENTREPÔT DE RETRAIT</div>
-                    <div style="font-size: 9.5pt; font-weight: 800; color: #0f172a; text-transform: uppercase; margin-top: 4px;">
-                        {{ $entrepot->nom }}
-                    </div>
-                    <div style="font-size: 7.5pt; color: #475569; margin-top: 3px; line-height: 1.35;">
-                        <div>Adresse dépôt : {{ $entrepot->adresse ?: 'Non précisée' }}</div>
-                        <div>Contact dépôt : {{ $entrepot->telephone ?: 'Non précisé' }}</div>
-                        <div>Émis par : {{ $bon->user->name ?? 'Caisse' }} ({{ $emetteur->nom }})</div>
-                    </div>
-                </div>
-            </td>
-            <td style="width: 4%;"></td>
-            <td style="width: 48%; padding-left: 12px;">
-                <div class="info-card">
-                    <div class="info-card-title">CLIENT &amp; RÉCEPTIONNAIRE / CHAUFFEUR</div>
-                    <div style="font-size: 9.5pt; font-weight: 800; color: #0f172a; text-transform: uppercase; margin-top: 4px;">
-                        {{ ($bon->client && $bon->client->nom !== 'ANONYME') ? $bon->client->nom : ($bon->recepteur_nom ?: 'CLIENT / PORTEUR') }}
-                    </div>
-                    <div style="font-size: 7.5pt; color: #475569; margin-top: 3px; line-height: 1.35;">
-                        <div>Porteur / Réceptionnaire : <strong>{{ $bon->recepteur_nom ?: 'Non renseigné' }}</strong></div>
-                        <div>Téléphone : {{ $bon->recepteur_telephone ?: ($bon->client->telephone ?? 'Non renseigné') }}</div>
-                        @if(!empty($bon->chauffeur_immatriculation))
-                            <div>Véhicule / Plaque : <strong>{{ $bon->chauffeur_immatriculation }}</strong></div>
-                        @endif
-                        @if($bon->validePar)
-                            <div>Validé en dépôt par : <strong>{{ $bon->validePar->name }}</strong> ({{ \Carbon\Carbon::parse($bon->date_enlevement)->format('d/m/Y H:i') }})</div>
-                        @endif
-                    </div>
-                </div>
-            </td>
-        </tr>
-    </table>
+    @include('pdf.partials.parties_block', [
+        'partyTitle' => 'CLIENT & RÉCEPTIONNAIRE / CHAUFFEUR',
+        'partyName' => ($bon->client && $bon->client->nom !== 'ANONYME') ? $bon->client->nom : ($bon->recepteur_nom ?: 'CLIENT / PORTEUR'),
+        'partyLines' => $bePartyLines,
+        'detailsTitle' => 'DÉPÔT / ENTREPÔT DE RETRAIT',
+        'detailsRows' => $beDetailsRows,
+        'docMetaRows' => $beMetaRows,
+    ])
 
     <!-- Items Table (Quantities & Warehouse Locations - No prices shown for depot confidentiality) -->
     <table class="table-data">
@@ -184,7 +160,8 @@
         </tbody>
     </table>
 
-    <!-- Summary & Observations -->
+    <!-- Summary, Observations & Triple Signatures -->
+    <div class="doc-closing-block">
     <table style="width: 100%; border-collapse: collapse; margin-top: 6px;">
         <tr>
             <td style="width: 55%; vertical-align: top; padding-right: 15px;">
@@ -218,23 +195,10 @@
         </tr>
     </table>
 
-    <!-- Triple Signatures Block -->
-    <div class="signatures-pinned-bottom">
-        <table class="signatures-table">
-            <tr>
-                <td style="width: 33%;">
-                    <div class="signature-title">Visa Caisse / Émetteur</div>
-                    <div class="signature-line"></div>
-                </td>
-                <td style="width: 34%;">
-                    <div class="signature-title">Visa Magasinier / Chef Dépôt</div>
-                    <div class="signature-line"></div>
-                </td>
-                <td style="width: 33%;">
-                    <div class="signature-title">Décharge Client / Chauffeur</div>
-                    <div class="signature-line"></div>
-                </td>
-            </tr>
-        </table>
+    @include('pdf.partials.amount_and_signatures', [
+        'amountWords' => null,
+        'threeVisas' => ['Visa Caisse / Émetteur', 'Visa Magasinier / Chef Dépôt', 'Décharge Client / Chauffeur'],
+    ])
     </div>
+    @endif
 @endsection

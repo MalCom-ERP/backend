@@ -3,105 +3,81 @@
 @section('title', 'Bordereau N° ' . str_pad($vente->id, 6, '0', STR_PAD_LEFT))
 
 @section('fixed_footer')
-    <div class="doc-footer-fixed">
-        <div><strong>{{ $boutique->nom ?? 'MalCom' }}</strong> • {{ $boutique->footer_bordereau ?? 'Bordereau officiel de livraison de marchandises • Conforme MalCom Cloud v2.0' }}</div>
-    </div>
+    @include('pdf.partials.footer', [
+        'extraNote' => $boutique->footer_bordereau ?? 'Bordereau officiel de livraison de marchandises • Conforme MalCom Cloud v2.0'
+    ])
 @endsection
 
 @section('content')
-    <!-- Official Header (Airy, Prestigious, Ink-Friendly) -->
-    <table class="header-table">
-        <tr>
-            <td style="width: 58%;">
-                @if(!empty($boutique->logo))
-                    <div style="margin-bottom: 6px;">
-                        <img src="{{ $boutique->logo }}" style="max-height: 44px; max-width: 150px; object-fit: contain;">
-                    </div>
-                @endif
-                <div style="font-size: 14pt; font-weight: 900; color: {{ !empty($boutique->couleur_principale) ? $boutique->couleur_principale : '#0f172a' }}; text-transform: uppercase; letter-spacing: 0.5px;">
-                    {{ $boutique->nom ?? 'MALCOM COMMERCE' }}
-                </div>
-                <div style="font-size: 7.5pt; color: {{ !empty($boutique->couleur_secondaire) ? $boutique->couleur_secondaire : '#d97706' }}; font-weight: bold; text-transform: uppercase; letter-spacing: 0.8px; margin-top: 2px;">
-                    {{ $boutique->description_bordereau ?? $boutique->description ?? 'Bordereau de Livraison & Décharge Commerciale' }}
-                </div>
-                <div style="font-size: 7.5pt; color: #64748b; margin-top: 5px; line-height: 1.4;">
-                    @if(!empty($boutique->adresse)) <div>{{ $boutique->adresse }}</div> @endif
-                    <div>Tél : {{ $boutique->telephone ?? '+223 00 00 00 00' }} @if(!empty($boutique->email)) | Email : {{ $boutique->email }} @endif</div>
-                    @if(!empty($boutique->nif) || !empty($boutique->rccm))
-                        <div style="font-size: 7pt; color: #94a3b8; margin-top: 2px;">
-                            @if(!empty($boutique->nif)) <span>NIF : <strong>{{ $boutique->nif }}</strong></span> @endif
-                            @if(!empty($boutique->rccm)) <span style="margin-left: 8px;">RCCM : <strong>{{ $boutique->rccm }}</strong></span> @endif
-                        </div>
-                    @endif
-                </div>
-            </td>
-            <td style="width: 42%; text-align: right;">
-                <div class="doc-title-badge">
-                    BORDEREAU DE LIVRAISON
-                </div>
-                <table style="width: 100%; border: none; font-size: 7.5pt; margin-top: 5px;">
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1.5px 4px;">Numéro BL :</td>
-                        <td style="text-align: right; font-weight: 800; color: #0f172a; padding: 1.5px 0;">
-                            BL-{{ \Carbon\Carbon::parse($vente->date_vente)->format('Y') }}-{{ str_pad($vente->id, 5, '0', STR_PAD_LEFT) }}
-                        </td>
-                    </tr>
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1.5px 4px;">Date de livraison :</td>
-                        <td style="text-align: right; font-weight: 600; color: #0f172a; padding: 1.5px 0;">
-                            {{ \Carbon\Carbon::parse($vente->date_vente)->format('d/m/Y H:i') }}
-                        </td>
-                    </tr>
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1.5px 4px;">Type :</td>
-                        <td style="text-align: right; padding: 1.5px 0;">
-                            <span class="badge badge-info">LIVRAISON CLIENT</span>
-                        </td>
-                    </tr>
-                </table>
-            </td>
-        </tr>
-    </table>
+    @php
+        $docTheme = $docTheme ?? \App\Support\DocumentTheme::fromBoutique($boutique ?? null);
+        $activeModele = $docTheme['modele'] ?? 'default';
+        $blNum = 'BL-' . \Carbon\Carbon::parse($vente->date_vente)->format('Y') . '-' . str_pad($vente->id, 5, '0', STR_PAD_LEFT);
+    @endphp
+    @if($activeModele === 'carnet_uemoa')
+        @php
+            $carnetItems = [];
+            $totQ = 0;
+            foreach ($vente->detailVentes as $det) {
+                $totQ += (float) $det->quantite;
+                $carnetItems[] = [
+                    'qty' => $det->quantite,
+                    'label' => $det->produit->nom ?? 'Article',
+                    'sub' => '',
+                    'unit_price' => $det->prix_unitaire,
+                    'total' => $det->montant_total,
+                ];
+            }
+        @endphp
+        @include('pdf.partials.carnet_commercial', [
+            'carnetTitle' => 'BORDEREAU BL N°',
+            'carnetNumber' => str_pad((string) $vente->id, 6, '0', STR_PAD_LEFT),
+            'carnetDate' => \Carbon\Carbon::parse($vente->date_vente)->format('d/m/Y'),
+            'carnetPartyLabel' => 'Destinataire :',
+            'carnetPartyName' => ($vente->client && $vente->client->nom !== 'ANONYME') ? $vente->client->nom : 'CLIENT DE PASSAGE',
+            'carnetPartyAddress' => $vente->client->adresse ?? '',
+            'carnetPartyPhone' => $vente->client->telephone ?? '',
+            'carnetItems' => $carnetItems,
+            'carnetShowPrices' => true,
+            'carnetTotal' => (float) $vente->montant_total,
+            'carnetAmountPrefix' => 'Valeur totale déclarée :',
+            'carnetSigLeft' => 'RÉCEPTIONNAIRE / CLIENT',
+            'carnetSigRight' => 'EXPÉDITEUR / LIVREUR',
+        ])
+    @else
+    @php
+        $blMetaRows = [
+            ['label' => 'Numéro BL', 'value' => $blNum],
+            ['label' => 'Date de livraison', 'value' => \Carbon\Carbon::parse($vente->date_vente)->format('d/m/Y H:i')],
+            ['label' => 'Type', 'value' => '<span class="badge badge-info">LIVRAISON CLIENT</span>', 'is_html' => true],
+        ];
+        $blPartyLines = ['Contact : ' . e($vente->client->telephone ?? 'Non spécifié')];
+        if (!empty($vente->client->adresse)) {
+            $blPartyLines[] = 'Lieu de livraison : ' . e($vente->client->adresse);
+        }
+        $blDetailsRows = [
+            ['label' => 'Agent préparateur', 'value' => $vente->user->name ?? 'Admin'],
+            ['label' => "Mode d'expédition", 'value' => 'Retrait magasin / Livraison'],
+            ['label' => 'Total Articles', 'value' => count($vente->detailVentes) . ' référence(s)'],
+        ];
+    @endphp
+    @include('pdf.partials.header', [
+        'docTitle' => 'BORDEREAU DE LIVRAISON',
+        'docNumber' => $activeModele === 'default' ? null : $blNum,
+        'metaRows' => $blMetaRows,
+        'hideHeaderMeta' => ($activeModele === 'minimal_swiss'),
+        'heroAmountLabel' => 'VALEUR DÉCLARÉE',
+        'heroAmount' => number_format((float) $vente->montant_total, 0, ',', ' ') . ' ' . ($boutique->devise ?? 'FCFA'),
+    ])
 
-    <!-- Parties Information (Clean 2-column layout without heavy box borders) -->
-    <table class="info-card-table">
-        <tr>
-            <td style="width: 48%; padding-right: 15px;">
-                <div class="info-card">
-                    <div class="info-card-title">DESTINATAIRE / RÉCEPTIONNAIRE</div>
-                    <div style="font-size: 9.5pt; font-weight: 800; color: #0f172a; text-transform: uppercase; margin-top: 4px;">
-                        {{ ($vente->client && $vente->client->nom !== 'ANONYME') ? $vente->client->nom : 'CLIENT DE PASSAGE' }}
-                    </div>
-                    <div style="font-size: 7.5pt; color: #475569; margin-top: 3px; line-height: 1.35;">
-                        <div>Contact : {{ $vente->client->telephone ?? 'Non spécifié' }}</div>
-                        @if(!empty($vente->client->adresse))
-                            <div>Lieu de livraison : {{ $vente->client->adresse }}</div>
-                        @endif
-                    </div>
-                </div>
-            </td>
-            <td style="width: 4%;"></td>
-            <td style="width: 48%; padding-left: 15px;">
-                <div class="info-card">
-                    <div class="info-card-title">EXPÉDITION & CONTRÔLE</div>
-                    <table style="width: 100%; border: none; font-size: 7.5pt; margin-top: 4px;">
-                        <tr>
-                            <td style="color: #64748b; padding: 1.5px 0;">Agent préparateur :</td>
-                            <td style="text-align: right; font-weight: 600; color: #0f172a;">{{ $vente->user->name ?? 'Admin' }}</td>
-                        </tr>
-                        <tr>
-                            <td style="color: #64748b; padding: 1.5px 0;">Mode d'expédition :</td>
-                            <td style="text-align: right; font-weight: 600; color: #0f172a;">Retrait magasin / Livraison</td>
-                        </tr>
-                        <tr>
-                            <td style="color: #64748b; padding: 1.5px 0;">Total Articles :</td>
-                            <td style="text-align: right; font-weight: 700; color: #0f172a;">{{ count($vente->detailVentes) }} référence(s)</td>
-                        </tr>
-                    </table>
-                </div>
-            </td>
-        </tr>
-    </table>
+    @include('pdf.partials.parties_block', [
+        'partyTitle' => 'DESTINATAIRE / RÉCEPTIONNAIRE',
+        'partyName' => ($vente->client && $vente->client->nom !== 'ANONYME') ? $vente->client->nom : 'CLIENT DE PASSAGE',
+        'partyLines' => $blPartyLines,
+        'detailsTitle' => 'EXPÉDITION & CONTRÔLE',
+        'detailsRows' => $blDetailsRows,
+        'docMetaRows' => $blMetaRows,
+    ])
 
     <!-- Items Table (NO vertical grid borders) -->
     <table class="table-data">
@@ -159,6 +135,7 @@
     </table>
 
     <!-- Summary & Notes -->
+    <div class="doc-closing-block">
     <table style="width: 100%; border-collapse: collapse; margin-top: 4px;">
         <tr>
             <td style="width: 52%; vertical-align: top; padding-right: 15px;">
@@ -188,19 +165,12 @@
         </tr>
     </table>
 
-    <!-- Dual Signatures Block (Pinned to bottom of the last page) -->
-    <div class="signatures-pinned-bottom">
-        <table class="signatures-table">
-            <tr>
-                <td>
-                    <div class="signature-title">Expéditeur / Transporteur (Signature & Date)</div>
-                    <div class="signature-line"></div>
-                </td>
-                <td>
-                    <div class="signature-title">Destinataire (Date, Cachet & Signature)</div>
-                    <div class="signature-line"></div>
-                </td>
-            </tr>
-        </table>
+    @include('pdf.partials.amount_and_signatures', [
+        'amountWords' => $vente->montant_total,
+        'amountWordsPrefix' => 'Valeur totale déclarée :',
+        'sigClientLabel' => 'Destinataire (Date, Cachet & Signature)',
+        'sigBoutiqueLabel' => 'Expéditeur / Transporteur (Signature & Date)',
+    ])
     </div>
+    @endif
 @endsection

@@ -3,15 +3,17 @@
 @section('title', ($achat->statut === 'en_commande' ? 'Bon de Commande Fournisseur ' : 'Bordereau de Réception ') . $achat->reference)
 
 @section('fixed_footer')
-    <div class="doc-footer-fixed">
-        <div><strong>{{ $boutique->nom ?? 'MalCom' }}</strong> • Document Achats &amp; Approvisionnements Fournisseurs • Conforme SYSCOHADA (Compte 401 / 601 / 611)</div>
-    </div>
+    @include('pdf.partials.footer', [
+        'extraNote' => 'Document Achats & Approvisionnements Fournisseurs • Conforme SYSCOHADA (401 / 601 / 611)'
+    ])
 @endsection
 
 @section('content')
     @php
+        $docTheme = $docTheme ?? \App\Support\DocumentTheme::fromBoutique($boutique ?? null);
+        $activeModele = $docTheme['modele'] ?? 'default';
         $isPending = $achat->statut === 'en_commande';
-        $docTitle = $isPending ? 'BON DE COMMANDE FOURNISSEUR' : 'BORDEREAU DE RÉCEPTION D\'ACHAT';
+        $docTitle = $isPending ? 'BON DE COMMANDE FOURNISSEUR' : "BORDEREAU DE RÉCEPTION D'ACHAT";
         $statutLabel = match($achat->statut) {
             'recu' => 'RÉCEPTIONNÉ EN STOCK',
             'annule' => 'ANNULÉ',
@@ -26,125 +28,90 @@
         $totalFrais = (float)$achat->frais_transport + (float)$achat->frais_douane + (float)$achat->frais_manutention;
     @endphp
 
-    <!-- En-tête officiel -->
-    <table class="header-table">
-        <tr>
-            <td style="width: 55%;">
-                @if(!empty($boutique->logo))
-                    <div style="margin-bottom: 6px;">
-                        <img src="{{ $boutique->logo }}" style="max-height: 44px; max-width: 150px; object-fit: contain;">
-                    </div>
-                @endif
-                <div style="font-size: 14pt; font-weight: 900; color: {{ !empty($boutique->couleur_principale) ? $boutique->couleur_principale : '#0f172a' }}; text-transform: uppercase; letter-spacing: 0.5px;">
-                    {{ $boutique->nom ?? 'MALCOM COMMERCE' }}
-                </div>
-                <div style="font-size: 7.5pt; color: {{ !empty($boutique->couleur_secondaire) ? $boutique->couleur_secondaire : '#4f46e5' }}; font-weight: bold; text-transform: uppercase; letter-spacing: 0.8px; margin-top: 2px;">
-                    {{ $boutique->type_etablissement === 'entrepot' ? 'Entrepôt / Dépôt Central' : 'Boutique & Approvisionnements' }}
-                </div>
-                <div style="font-size: 7.5pt; color: #64748b; margin-top: 5px; line-height: 1.4;">
-                    @if(!empty($boutique->adresse)) <div>{{ $boutique->adresse }}</div> @endif
-                    <div>Tél : {{ $boutique->telephone ?? 'Non renseigné' }} @if(!empty($boutique->email)) | Email : {{ $boutique->email }} @endif</div>
-                    @if(!empty($boutique->nif) || !empty($boutique->rccm))
-                        <div>NIF : {{ $boutique->nif ?? '-' }} | RCCM : {{ $boutique->rccm ?? '-' }}</div>
-                    @endif
-                </div>
-            </td>
-            <td style="width: 45%; text-align: right;">
-                <div class="doc-title-badge">
-                    {{ $docTitle }}
-                </div>
-                <table style="width: 100%; border: none; font-size: 7.5pt; margin-top: 5px;">
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1.5px 4px;">Référence Interne :</td>
-                        <td style="text-align: right; font-weight: 800; color: #0f172a; padding: 1.5px 0;">
-                            {{ $achat->reference }}
-                        </td>
-                    </tr>
-                    @if(!empty($achat->numero_facture_fournisseur))
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1.5px 4px;">Facture / BL Fournisseur :</td>
-                        <td style="text-align: right; font-weight: 700; color: #0f172a; padding: 1.5px 0;">
-                            {{ $achat->numero_facture_fournisseur }}
-                        </td>
-                    </tr>
-                    @endif
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1.5px 4px;">Date Commande :</td>
-                        <td style="text-align: right; font-weight: 600; color: #0f172a; padding: 1.5px 0;">
-                            {{ \Carbon\Carbon::parse($achat->date_commande)->format('d/m/Y') }}
-                        </td>
-                    </tr>
-                    @if($achat->date_reception)
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1.5px 4px;">Date Réception :</td>
-                        <td style="text-align: right; font-weight: 600; color: #059669; padding: 1.5px 0;">
-                            {{ \Carbon\Carbon::parse($achat->date_reception)->format('d/m/Y H:i') }}
-                        </td>
-                    </tr>
-                    @endif
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1.5px 4px;">Statut :</td>
-                        <td style="text-align: right; padding: 1.5px 0;">
-                            <span class="badge {{ $statutClass }}">{{ $statutLabel }}</span>
-                        </td>
-                    </tr>
-                </table>
-            </td>
-        </tr>
-    </table>
+    @if($activeModele === 'carnet_uemoa')
+        @php
+            $carnetItems = [];
+            foreach ($achat->details as $det) {
+                $carnetItems[] = [
+                    'qty' => $det->quantite_recue > 0 ? $det->quantite_recue : $det->quantite_commandee,
+                    'label' => $det->produit->nom ?? ('Article #' . $det->produit_id),
+                    'sub' => $det->unite_achat ? ('Conditionnement : ' . $det->unite_achat) : '',
+                    'unit_price' => $det->prix_achat_unitaire,
+                    'total' => $det->montant_ligne,
+                ];
+            }
+        @endphp
+        @include('pdf.partials.carnet_commercial', [
+            'carnetTitle' => $isPending ? 'COMMANDE N°' : 'RÉCEPTION N°',
+            'carnetNumber' => $achat->reference,
+            'carnetDate' => \Carbon\Carbon::parse($achat->date_commande)->format('d/m/Y'),
+            'carnetPartyLabel' => 'Fournisseur :',
+            'carnetPartyName' => $fournisseur ? ($fournisseur->entreprise ?: $fournisseur->nom) : 'Fournisseur divers',
+            'carnetPartyAddress' => $fournisseur->pays_ville ?? '',
+            'carnetPartyPhone' => $fournisseur->telephone ?? '',
+            'carnetItems' => $carnetItems,
+            'carnetShowPrices' => true,
+            'carnetSubTotal' => (float) $achat->sous_total_ht,
+            'carnetRemise' => (float) ($achat->remise ?? 0),
+            'carnetTotal' => (float) $achat->montant_total,
+            'carnetPaid' => (float) $achat->montant_paye,
+            'carnetRestant' => (float) $achat->montant_restant,
+            'carnetAmountPrefix' => 'Arrêté le présent bon à la somme de :',
+            'carnetSigLeft' => 'FOURNISSEUR / LIVREUR',
+            'carnetSigRight' => 'RESPONSABLE ACHATS',
+        ])
+    @else
+    @php
+        $achMetaRows = array_values(array_filter([
+            ['label' => 'Référence Interne', 'value' => $achat->reference],
+            !empty($achat->numero_facture_fournisseur) ? ['label' => 'Facture / BL Fournisseur', 'value' => $achat->numero_facture_fournisseur] : null,
+            ['label' => 'Date Commande', 'value' => \Carbon\Carbon::parse($achat->date_commande)->format('d/m/Y')],
+            ['label' => 'Statut', 'value' => '<span class="badge ' . $statutClass . '">' . $statutLabel . '</span>', 'is_html' => true],
+        ]));
+        $achPartyLines = [];
+        if ($fournisseur) {
+            if ($fournisseur->entreprise && $fournisseur->nom) {
+                $achPartyLines[] = 'Contact : ' . e($fournisseur->nom);
+            }
+            if ($fournisseur->pays_ville) {
+                $achPartyLines[] = 'Origine : ' . e($fournisseur->pays_ville);
+            }
+            if ($fournisseur->telephone) {
+                $achPartyLines[] = 'Tél : ' . e($fournisseur->telephone);
+            }
+            if ($fournisseur->nif || $fournisseur->rccm) {
+                $achPartyLines[] = 'NIF : ' . e($fournisseur->nif ?: '-') . ' | RCCM : ' . e($fournisseur->rccm ?: '-');
+            }
+        }
+        $achDetailsRows = [
+            ['label' => 'Site de réception', 'value' => $achat->boutique->nom ?? $boutique->nom],
+            ['label' => 'Mode', 'value' => strtoupper($achat->type_paiement) . ' (' . ucfirst(str_replace('_', ' ', $achat->moyen_paiement)) . ')'],
+            $achat->date_echeance && (float) $achat->montant_restant > 0
+                ? ['label' => 'Échéance (401)', 'value' => \Carbon\Carbon::parse($achat->date_echeance)->format('d/m/Y'), 'color' => '#b45309']
+                : ['label' => 'Situation', 'value' => ((float) $achat->montant_restant <= 0) ? 'Entièrement soldée' : 'Solde dû', 'color' => ((float) $achat->montant_restant <= 0) ? '#059669' : '#b91c1c'],
+            ['label' => 'Établi par', 'value' => $achat->user->name ?? 'Système'],
+        ];
+    @endphp
+    @include('pdf.partials.header', [
+        'docTitle' => $docTitle,
+        'docNumber' => $activeModele === 'default' ? null : $achat->reference,
+        'metaRows' => $achMetaRows,
+        'hideHeaderMeta' => ($activeModele === 'minimal_swiss'),
+        'heroAmountLabel' => 'TOTAL DÉBARQUÉ',
+        'heroAmount' => number_format((float) $achat->montant_total, 0, ',', ' ') . ' ' . ($boutique->devise ?? 'FCFA'),
+    ])
 
-    <!-- Fournisseur & Conditions -->
-    <table class="info-card-table">
-        <tr>
-            <td style="width: 50%; padding-right: 10px;">
-                <div class="info-card">
-                    <div class="info-card-title">FOURNISSEUR / EXPÉDITEUR</div>
-                    @if($fournisseur)
-                        <div style="font-size: 9pt; font-weight: 800; color: #0f172a;">
-                            {{ $fournisseur->entreprise ?: $fournisseur->nom }}
-                        </div>
-                        @if($fournisseur->entreprise && $fournisseur->nom)
-                            <div style="font-size: 7.5pt; color: #475569; margin-top: 2px;">Contact : {{ $fournisseur->nom }}</div>
-                        @endif
-                        <div style="font-size: 7.5pt; color: #64748b; margin-top: 2px; line-height: 1.35;">
-                            @if($fournisseur->pays_ville) <div>Origine : {{ $fournisseur->pays_ville }}</div> @endif
-                            @if($fournisseur->telephone) <div>Tél : {{ $fournisseur->telephone }}</div> @endif
-                            @if($fournisseur->nif || $fournisseur->rccm)
-                                <div>NIF : {{ $fournisseur->nif ?: '-' }} | RCCM : {{ $fournisseur->rccm ?: '-' }}</div>
-                            @endif
-                        </div>
-                    @else
-                        <div style="font-size: 8.5pt; font-weight: 700; color: #475569;">Fournisseur divers / Achat direct</div>
-                    @endif
-                </div>
-            </td>
-            <td style="width: 50%; padding-left: 10px;">
-                <div class="info-card">
-                    <div class="info-card-title">RÈGLEMENT &amp; DESTINATION</div>
-                    <div style="font-size: 8.5pt; font-weight: 800; color: #0f172a;">
-                        Site de réception : {{ $achat->boutique->nom ?? $boutique->nom }}
-                    </div>
-                    <div style="font-size: 7.5pt; color: #475569; margin-top: 3px; line-height: 1.4;">
-                        <div>
-                            Mode : <strong>{{ strtoupper($achat->type_paiement) }}</strong>
-                            ({{ ucfirst(str_replace('_', ' ', $achat->moyen_paiement)) }})
-                        </div>
-                        @if($achat->date_echeance && (float)$achat->montant_restant > 0)
-                            <div style="color: #b45309; font-weight: 700;">
-                                Échéance solde (Compte 401) : {{ \Carbon\Carbon::parse($achat->date_echeance)->format('d/m/Y') }}
-                            </div>
-                        @elseif((float)$achat->montant_restant <= 0)
-                            <div style="color: #059669; font-weight: 700;">Facture entièrement soldée</div>
-                        @endif
-                        <div>Établi par : {{ $achat->user->name ?? 'Système' }}</div>
-                    </div>
-                </div>
-            </td>
-        </tr>
-    </table>
+    @include('pdf.partials.parties_block', [
+        'partyTitle' => 'FOURNISSEUR / EXPÉDITEUR',
+        'partyName' => $fournisseur ? ($fournisseur->entreprise ?: $fournisseur->nom) : 'Fournisseur divers / Achat direct',
+        'partyLines' => $achPartyLines,
+        'detailsTitle' => 'RÈGLEMENT & DESTINATION',
+        'detailsRows' => $achDetailsRows,
+        'docMetaRows' => $achMetaRows,
+    ])
 
     <!-- Tableau des articles -->
-    <table class="items-table">
+    <table class="table-data">
         <thead>
             <tr>
                 <th style="width: 28%;">Désignation Article</th>
@@ -198,6 +165,7 @@
     </table>
 
     <!-- Totaux & Frais d'approche -->
+    <div class="doc-closing-block">
     <table style="width: 100%; border-collapse: collapse; margin-top: 8px;">
         <tr>
             <td style="width: 52%; vertical-align: top; padding-right: 14px;">
@@ -271,23 +239,12 @@
         </tr>
     </table>
 
-    <!-- Signatures -->
-    <div class="signatures-pinned-bottom">
-        <table class="signatures-table">
-            <tr>
-                <td style="width: 33%;">
-                    <div class="signature-title">Responsable Achats / Direction</div>
-                    <div class="signature-line"></div>
-                </td>
-                <td style="width: 34%;">
-                    <div class="signature-title">Magasinier / Réceptionnaire</div>
-                    <div class="signature-line"></div>
-                </td>
-                <td style="width: 33%;">
-                    <div class="signature-title">Fournisseur / Livreur</div>
-                    <div class="signature-line"></div>
-                </td>
-            </tr>
-        </table>
+    @include('pdf.partials.amount_and_signatures', [
+        'amountWords' => $achat->montant_total,
+        'amountWordsPrefix' => 'Arrêté le présent bon à la somme de :',
+        'sigClientLabel' => 'Fournisseur / Livreur',
+        'sigBoutiqueLabel' => 'Responsable Achats / Réception',
+    ])
     </div>
+    @endif
 @endsection

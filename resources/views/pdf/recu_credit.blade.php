@@ -3,108 +3,86 @@
 @section('title', 'Reçu de Crédit N° ' . str_pad($vente->id, 6, '0', STR_PAD_LEFT))
 
 @section('fixed_footer')
-    <div class="doc-footer-fixed">
-        <div><strong>{{ $boutique->nom ?? 'MalCom' }}</strong> • Reçu officiel de suivi de compte client • Document certifié MalCom Cloud v2.0</div>
-        <div style="margin-top: 1px;">Vérifiez toujours l'authenticité de vos règlements avec votre quittance informatisée.</div>
-    </div>
+    @include('pdf.partials.footer', [
+        'extraNote' => 'Reçu officiel de suivi de compte client • Document certifié MalCom Cloud v2.0'
+    ])
 @endsection
 
 @section('content')
-    <!-- Official Header (Airy, Prestigious, Ink-Friendly) -->
-    <table class="header-table">
-        <tr>
-            <td style="width: 58%;">
-                @if(!empty($boutique->logo))
-                    <img src="{{ $boutique->logo }}" alt="Logo" style="max-height: 45px; max-width: 140px; margin-bottom: 6px; object-fit: contain;"><br>
-                @endif
-                <div style="font-size: 14pt; font-weight: 900; color: #0f172a; text-transform: uppercase; letter-spacing: 0.5px;">
-                    {{ $boutique->nom ?? 'MALCOM COMMERCE' }}
-                </div>
-                <div style="font-size: 7.5pt; color: #d97706; font-weight: bold; text-transform: uppercase; letter-spacing: 0.8px; margin-top: 2px;">
-                    {{ $boutique->description ?? 'Gestion des Ventes & Créances Clients' }}
-                </div>
-                <div style="font-size: 7.5pt; color: #64748b; margin-top: 5px; line-height: 1.4;">
-                    @if(!empty($boutique->adresse)) <div>{{ $boutique->adresse }}</div> @endif
-                    <div>Tél : {{ $boutique->telephone ?? '+223 00 00 00 00' }} @if(!empty($boutique->email)) | Email : {{ $boutique->email }} @endif</div>
-                    @if(!empty($boutique->nif) || !empty($boutique->rccm))
-                        <div style="font-size: 7pt; color: #94a3b8; margin-top: 2px;">
-                            @if(!empty($boutique->nif)) <span>NIF : <strong>{{ $boutique->nif }}</strong></span> @endif
-                            @if(!empty($boutique->rccm)) <span style="margin-left: 8px;">RCCM : <strong>{{ $boutique->rccm }}</strong></span> @endif
-                        </div>
-                    @endif
-                </div>
-            </td>
-            <td style="width: 42%; text-align: right;">
-                <div class="doc-title-badge">
-                    REÇU & ÉTAT DE CRÉDIT
-                </div>
-                <table style="width: 100%; border: none; font-size: 7.5pt; margin-top: 5px;">
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1.5px 4px;">Réf. Vente :</td>
-                        <td style="text-align: right; font-weight: 800; color: #0f172a; padding: 1.5px 0;">
-                            CRD-{{ \Carbon\Carbon::parse($vente->date_vente)->format('Y') }}-{{ str_pad($vente->id, 5, '0', STR_PAD_LEFT) }}
-                        </td>
-                    </tr>
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1.5px 4px;">Date d'opération :</td>
-                        <td style="text-align: right; font-weight: 600; color: #0f172a; padding: 1.5px 0;">
-                            {{ \Carbon\Carbon::parse($vente->date_vente)->format('d/m/Y') }}
-                        </td>
-                    </tr>
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1.5px 4px;">Situation :</td>
-                        <td style="text-align: right; padding: 1.5px 0;">
-                            @if($vente->montant_restant <= 0)
-                                <span class="badge badge-success">INTÉGRALEMENT SOLDÉ</span>
-                            @else
-                                <span class="badge badge-danger">SOLDE EN COURS</span>
-                            @endif
-                        </td>
-                    </tr>
-                </table>
-            </td>
-        </tr>
-    </table>
+    @php
+        $docTheme = $docTheme ?? \App\Support\DocumentTheme::fromBoutique($boutique ?? null);
+        $activeModele = $docTheme['modele'] ?? 'default';
+        $crdNum = 'CRD-' . \Carbon\Carbon::parse($vente->date_vente)->format('Y') . '-' . str_pad($vente->id, 5, '0', STR_PAD_LEFT);
+    @endphp
+    @if($activeModele === 'carnet_uemoa')
+        @php
+            $carnetItems = [];
+            foreach ($vente->detailVentes as $det) {
+                $carnetItems[] = [
+                    'qty' => $det->quantite,
+                    'label' => $det->produit->nom ?? 'Article',
+                    'sub' => '',
+                    'unit_price' => $det->prix_unitaire,
+                    'total' => $det->montant_total,
+                ];
+            }
+            $totalPaidC = max(0, (float) $vente->montant_total - (float) ($vente->montant_restant ?? 0));
+        @endphp
+        @include('pdf.partials.carnet_commercial', [
+            'carnetTitle' => 'REÇU CRÉDIT N°',
+            'carnetNumber' => str_pad((string) $vente->id, 6, '0', STR_PAD_LEFT),
+            'carnetDate' => \Carbon\Carbon::parse($vente->date_vente)->format('d/m/Y'),
+            'carnetPartyLabel' => 'Client / Débiteur :',
+            'carnetPartyName' => ($vente->client && $vente->client->nom !== 'ANONYME') ? $vente->client->nom : 'CLIENT DE PASSAGE',
+            'carnetPartyAddress' => $vente->client->adresse ?? '',
+            'carnetPartyPhone' => $vente->client->telephone ?? '',
+            'carnetItems' => $carnetItems,
+            'carnetShowPrices' => true,
+            'carnetTotal' => (float) $vente->montant_total,
+            'carnetPaid' => $totalPaidC,
+            'carnetRestant' => (float) ($vente->montant_restant ?? 0),
+            'carnetAmountPrefix' => 'Arrêté le présent état de crédit à la somme de :',
+        ])
+    @else
+    @php
+        $crdMetaRows = [
+            ['label' => 'Réf. Vente', 'value' => $crdNum],
+            ['label' => "Date d'opération", 'value' => \Carbon\Carbon::parse($vente->date_vente)->format('d/m/Y')],
+            [
+                'label' => 'Situation',
+                'value' => $vente->montant_restant <= 0
+                    ? '<span class="badge badge-success">INTÉGRALEMENT SOLDÉ</span>'
+                    : '<span class="badge badge-danger">SOLDE EN COURS</span>',
+                'is_html' => true,
+            ],
+        ];
+        $crdPartyLines = ['Téléphone : <strong>' . e($vente->client->telephone ?? 'Non spécifié') . '</strong>'];
+        if (!empty($vente->client->adresse)) {
+            $crdPartyLines[] = 'Adresse : ' . e($vente->client->adresse);
+        }
+        $crdDetailsRows = [
+            ['label' => 'Agent / Caissier', 'value' => $vente->user->name ?? 'Admin'],
+            ['label' => 'Total Titre de Vente', 'value' => number_format($vente->montant_total, 0, ',', ' ') . ' ' . ($boutique->devise ?? 'FCFA')],
+            ['label' => 'Zone Monétaire', 'value' => 'FCFA (UEMOA)', 'color' => '#b45309'],
+        ];
+    @endphp
+    @include('pdf.partials.header', [
+        'docTitle' => 'REÇU & ÉTAT DE CRÉDIT',
+        'docNumber' => $activeModele === 'default' ? null : $crdNum,
+        'metaRows' => $crdMetaRows,
+        'hideHeaderMeta' => ($activeModele === 'minimal_swiss'),
+        'heroAmountLabel' => $vente->montant_restant <= 0 ? 'SOLDÉ' : 'SOLDE RESTANT DÛ',
+        'heroAmount' => number_format($vente->montant_restant <= 0 ? (float) $vente->montant_total : (float) $vente->montant_restant, 0, ',', ' ') . ' ' . ($boutique->devise ?? 'FCFA'),
+    ])
 
-    <!-- Parties Information (Clean 2-column layout without heavy box borders) -->
-    <table class="info-card-table">
-        <tr>
-            <td style="width: 48%; padding-right: 15px;">
-                <div class="info-card">
-                    <div class="info-card-title">CLIENT / DÉBITEUR</div>
-                    <div style="font-size: 9.5pt; font-weight: 800; color: #0f172a; text-transform: uppercase; margin-top: 4px;">
-                        {{ ($vente->client && $vente->client->nom !== 'ANONYME') ? $vente->client->nom : 'CLIENT DE PASSAGE' }}
-                    </div>
-                    <div style="font-size: 7.5pt; color: #475569; margin-top: 3px; line-height: 1.35;">
-                        <div>Téléphone : <strong>{{ $vente->client->telephone ?? 'Non spécifié' }}</strong></div>
-                        @if(!empty($vente->client->adresse))
-                            <div>Adresse : {{ $vente->client->adresse }}</div>
-                        @endif
-                    </div>
-                </div>
-            </td>
-            <td style="width: 4%;"></td>
-            <td style="width: 48%; padding-left: 15px;">
-                <div class="info-card">
-                    <div class="info-card-title">DOSSIER DE CRÉANCE</div>
-                    <table style="width: 100%; border: none; font-size: 7.5pt; margin-top: 4px;">
-                        <tr>
-                            <td style="color: #64748b; padding: 1.5px 0;">Agent / Caissier :</td>
-                            <td style="text-align: right; font-weight: 600; color: #0f172a;">{{ $vente->user->name ?? 'Admin' }}</td>
-                        </tr>
-                        <tr>
-                            <td style="color: #64748b; padding: 1.5px 0;">Total Titre de Vente :</td>
-                            <td style="text-align: right; font-weight: 700; color: #0f172a;">{{ number_format($vente->montant_total, 0, ',', ' ') }} {{ $boutique->devise ?? 'FCFA' }}</td>
-                        </tr>
-                        <tr>
-                            <td style="color: #64748b; padding: 1.5px 0;">Zone Monétaire :</td>
-                            <td style="text-align: right; font-weight: 700; color: #b45309;">FCFA (UEMOA)</td>
-                        </tr>
-                    </table>
-                </div>
-            </td>
-        </tr>
-    </table>
+    @include('pdf.partials.parties_block', [
+        'partyTitle' => 'CLIENT / DÉBITEUR',
+        'partyName' => ($vente->client && $vente->client->nom !== 'ANONYME') ? $vente->client->nom : 'CLIENT DE PASSAGE',
+        'partyLines' => $crdPartyLines,
+        'detailsTitle' => 'DOSSIER DE CRÉANCE',
+        'detailsRows' => $crdDetailsRows,
+        'docMetaRows' => $crdMetaRows,
+    ])
 
     <!-- Section 1: Articles Purchased -->
     <div style="font-size: 7.5pt; font-weight: 700; color: #0f172a; text-transform: uppercase; margin-top: 8px; margin-bottom: 2px;">
@@ -227,6 +205,7 @@
         $totalPaid = $vente->montant_total - $vente->montant_restant;
         $versementsUlterieurs = max(0, $totalPaid - ($vente->montant_avance ?? 0));
     @endphp
+    <div class="doc-closing-block">
     <table style="width: 100%; border-collapse: collapse; margin-top: 4px;">
         <tr>
             <td style="width: 52%; vertical-align: top; padding-right: 15px;">
@@ -277,19 +256,12 @@
         </tr>
     </table>
 
-    <!-- Dual Signatures Block (Pinned to bottom of the last page) -->
-    <div class="signatures-pinned-bottom">
-        <table class="signatures-table">
-            <tr>
-                <td>
-                    <div class="signature-title">Pour la Caisse / Établissement (Cachet)</div>
-                    <div class="signature-line"></div>
-                </td>
-                <td>
-                    <div class="signature-title">Pour le Client (Reconnaissance de dette / Reçu)</div>
-                    <div class="signature-line"></div>
-                </td>
-            </tr>
-        </table>
+    @include('pdf.partials.amount_and_signatures', [
+        'amountWords' => $vente->montant_restant > 0 ? $vente->montant_restant : $vente->montant_total,
+        'amountWordsPrefix' => $vente->montant_restant > 0 ? 'Solde restant dû arrêté à la somme de :' : 'Montant intégralement soldé :',
+        'sigClientLabel' => 'Pour le Client (Reconnaissance / Reçu)',
+        'sigBoutiqueLabel' => 'Pour la Caisse / Établissement',
+    ])
     </div>
+    @endif
 @endsection

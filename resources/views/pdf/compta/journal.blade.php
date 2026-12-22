@@ -115,32 +115,20 @@
     </style>
 @endsection
 
+@section('fixed_footer')
+    @include('pdf.partials.footer', ['extraNote' => 'Journal Général des Écritures • SYSCOHADA Révisé'])
+@endsection
+
 @section('content')
-    <div class="header-box">
-        <table style="width: 100%; border: none;">
-            <tr>
-                <td style="width: 55%; border: none; vertical-align: top;">
-                    <div class="company-name">{{ $boutique->nom ?? 'MA BOUTIQUE' }}</div>
-                    <div style="font-size: 8pt; color: #4b5563;">
-                        {{ $boutique->adresse ?? 'Adresse non spécifiée' }} &bull;
-                        Tél : {{ $boutique->telephone ?? '-' }}<br>
-                        @if(!empty($boutique->nif)) NIF: {{ $boutique->nif }} &bull; @endif
-                        @if(!empty($boutique->rccm)) RCCM: {{ $boutique->rccm }} @endif
-                    </div>
-                </td>
-                <td style="width: 45%; border: none; vertical-align: top; text-align: right;">
-                    <div class="doc-badge">JOURNAL GÉNÉRAL DES ÉCRITURES</div>
-                    <div style="font-size: 7.5pt; margin-top: 4px; color: #374151;">
-                        <strong>Système Comptable :</strong> SYSCOHADA Révisé &bull; UEMOA (FCFA)<br>
-                        <strong>Période :</strong> 
-                        {{ $filters['start_date'] ?? 'Origine' }} au {{ $filters['end_date'] ?? now()->format('d/m/Y') }}<br>
-                        <strong>Journal :</strong> {{ $filters['journal_libelle'] ?? 'Tous' }} &bull; 
-                        <strong>Édité le :</strong> {{ now()->format('d/m/Y H:i') }}
-                    </div>
-                </td>
-            </tr>
-        </table>
-    </div>
+    @include('pdf.partials.header', [
+        'docTitle' => 'JOURNAL GÉNÉRAL DES ÉCRITURES',
+        'subtitleOverride' => 'Système Comptable SYSCOHADA Révisé • UEMOA (FCFA)',
+        'metaRows' => [
+            ['label' => 'Période', 'value' => ($filters['start_date'] ?? 'Origine') . ' au ' . ($filters['end_date'] ?? now()->format('d/m/Y'))],
+            ['label' => 'Journal', 'value' => $filters['journal_libelle'] ?? 'Tous'],
+            ['label' => 'Édité le', 'value' => now()->format('d/m/Y H:i')],
+        ],
+    ])
 
     <table class="excel-table zebra">
         <thead>

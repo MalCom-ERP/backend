@@ -24,13 +24,22 @@
     </style>
 </head>
 <body>
+    @php
+        $docTheme = $docTheme ?? \App\Support\DocumentTheme::fromBoutique($boutique ?? null);
+    @endphp
     <div class="center">
-        <div class="bold" style="font-size: 10pt; text-transform: uppercase;">{{ $boutique->nom ?? 'MALCOM' }}</div>
-        @if (!empty($boutique->adresse))
-            <div style="font-size: 6.5pt; color: #475569;">{{ $boutique->adresse }}</div>
+        <div class="bold" style="font-size: 10pt; text-transform: uppercase;">{{ $docTheme['nom'] ?? ($boutique->nom ?? 'MALCOM') }}</div>
+        @if (!empty($docTheme['slogan']))
+            <div style="font-size: 6pt; color: #475569;">{{ $docTheme['slogan'] }}</div>
         @endif
-        @if (!empty($boutique->telephone))
-            <div style="font-size: 6.5pt; color: #475569;">Tél : {{ $boutique->telephone }}</div>
+        @if (!empty($docTheme['adresse']))
+            <div style="font-size: 6.5pt; color: #475569;">{{ $docTheme['adresse'] }}</div>
+        @endif
+        @if (!empty($docTheme['telephones_display']))
+            <div style="font-size: 6.5pt; color: #475569;">Tél : {{ $docTheme['telephones_display'] }}</div>
+        @endif
+        @if (!empty($docTheme['fiscal_line']))
+            <div style="font-size: 5.8pt; color: #64748b; margin-top: 1px;">{{ $docTheme['fiscal_line'] }}</div>
         @endif
         <div class="bold" style="margin-top: 4px; font-size: 8.5pt; letter-spacing: 0.6px;">TICKET Z &bull; CLÔTURE CAISSE</div>
     </div>

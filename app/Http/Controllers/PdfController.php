@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Vente;
 use App\Models\Boutique;
 use App\Models\Inventaire;
+use App\Support\DocumentTheme;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -42,7 +43,8 @@ class PdfController extends Controller
             'search' => 'nullable|string|max:120',
             'produit_id' => 'nullable|integer',
             'journal_id' => 'nullable|integer',
-            'compte_id' => 'nullable|integer'
+            'compte_id' => 'nullable|integer',
+            'modele' => 'nullable|string|max:40',
         ]);
 
         $type = $request->input('type');
@@ -52,7 +54,7 @@ class PdfController extends Controller
         try {
             // Load data based on type
             $data = $this->loadData($type, $id);
-            $this->prepareBoutiqueForPdf($data);
+            $this->prepareBoutiqueForPdf($data, $request->input('modele'));
             
             // Select template
             $template = match($type) {
@@ -79,7 +81,8 @@ class PdfController extends Controller
                 'inventaire', 'journal', 'grand_livre', 'balance', 'bilan' => 'landscape',
                 default => 'portrait'
             };
-            $paper = $type === 'ticket_z' ? [0, 0, 226.77, 720] : 'a4';
+            $paper = $this->resolvePaperSize($type, $data['boutique'] ?? null);
+            $data['paperSize'] = is_string($paper) ? strtoupper($paper) : 'A4';
             
             // Generate PDF
             $pdf = PDF::loadView($template, $data)
@@ -109,7 +112,7 @@ class PdfController extends Controller
         $this->assertPdfAccess((string) $type);
         try {
             $data = $this->loadData($type, $id);
-            $this->prepareBoutiqueForPdf($data);
+            $this->prepareBoutiqueForPdf($data, $request->input('modele'));
             
             $template = match($type) {
                 'facture' => 'pdf.facture',
@@ -134,7 +137,8 @@ class PdfController extends Controller
                 'inventaire', 'journal', 'grand_livre', 'balance', 'bilan' => 'landscape',
                 default => 'portrait'
             };
-            $paper = $type === 'ticket_z' ? [0, 0, 226.77, 720] : 'a4';
+            $paper = $this->resolvePaperSize($type, $data['boutique'] ?? null);
+            $data['paperSize'] = is_string($paper) ? strtoupper($paper) : 'A4';
             
             $pdf = PDF::loadView($template, $data)
                 ->setPaper($paper, $orientation)
@@ -157,14 +161,284 @@ class PdfController extends Controller
      * Load data based on document type
      */
     /**
-     * Prépare le logo de la boutique au format Base64 Data URI pour DomPDF.
+     * Génère un PDF d'aperçu dynamique pour tester un modèle (utilise la dernière donnée réelle
+     * de la boutique ou un jeu d'exemple propre en mémoire si aucune donnée n'existe encore).
      */
-    private function prepareBoutiqueForPdf(array &$data): void
+    public function samplePdf(Request $request)
+    {
+        $request->validate([
+            'type' => 'nullable|in:facture,proforma,bordereau,recu_credit,bon_enlevement,bon_commande_achat,rapport_journalier,historique_ventes,balance',
+            'modele' => 'nullable|string|max:40',
+            'boutique_id' => 'nullable|integer',
+            'config_override' => 'nullable|array',
+            'format_facture' => 'nullable|in:A4,A5,80mm',
+        ]);
+
+        $type = $request->input('type', 'facture');
+        $overrideModele = $request->input('modele');
+        $configOverride = is_array($request->input('config_override')) ? $request->input('config_override') : [];
+        $boutiqueId = $request->input('boutique_id') ?: request()->header('X-Boutique-Id') ?: $this->getBoutiqueId();
+        $boutique = ($boutiqueId ? Boutique::with('nature')->find($boutiqueId) : null)
+            ?: $this->getActiveBoutique()
+            ?: Boutique::with('nature')->first();
+
+        if (!$boutique) {
+            return response()->json(['error' => 'Boutique non identifiée'], 400);
+        }
+
+        if ($request->filled('format_facture')) {
+            $boutique = clone $boutique;
+            $boutique->format_facture = $request->input('format_facture');
+        }
+
+        $data = $this->buildSampleData($type, $boutique);
+        $this->prepareBoutiqueForPdf($data, $overrideModele, $configOverride);
+
+        $template = match ($type) {
+            'proforma' => 'pdf.proforma',
+            'bordereau' => 'pdf.bordereau',
+            'recu_credit' => 'pdf.recu_credit',
+            'bon_enlevement' => 'pdf.bon_enlevement',
+            'bon_commande_achat' => 'pdf.bon_commande_achat',
+            'rapport_journalier' => 'pdf.rapport_journalier',
+            'historique_ventes' => 'pdf.historique_ventes',
+            'balance' => 'pdf.compta.balance',
+            default => 'pdf.facture',
+        };
+
+        $orientation = $type === 'balance' ? 'landscape' : 'portrait';
+        $paper = $this->resolvePaperSize($type, $data['boutique'] ?? $boutique);
+        $data['paperSize'] = is_string($paper) ? strtoupper($paper) : 'A4';
+
+        $pdf = PDF::loadView($template, $data)
+            ->setPaper($paper, $orientation)
+            ->setOptions([
+                'isHtml5ParserEnabled' => true,
+                'isRemoteEnabled' => true,
+                'defaultFont' => 'sans-serif',
+            ]);
+
+        $modelSlug = $data['docTheme']['modele'] ?? 'default';
+        return $pdf->stream("apercu-{$type}-{$modelSlug}.pdf");
+    }
+
+    /**
+     * Détermine la taille papier (A5 si configuré pour les pièces commerciales unitaires).
+     */
+    private function resolvePaperSize(string $type, ?Boutique $boutique): array|string
+    {
+        if ($type === 'ticket_z') {
+            return [0, 0, 226.77, 720];
+        }
+        $singleDocs = ['facture', 'proforma', 'bordereau', 'recu_credit', 'bon_enlevement'];
+        if (in_array($type, $singleDocs, true) && strtoupper((string) ($boutique?->format_facture ?? 'A4')) === 'A5') {
+            return 'a5';
+        }
+        return 'a4';
+    }
+
+    /**
+     * Construit des données d'exemple basées sur la boutique connectée pour l'aperçu PDF.
+     */
+    private function buildSampleData(string $type, Boutique $boutique): array
+    {
+        $sampleClient = (object) [
+            'nom' => 'M. IBRAHIM TRAORÉ',
+            'telephone' => '+223 76 00 00 00',
+            'adresse' => 'Quartier du Fleuve, Bamako',
+            'nif' => '081234567B',
+        ];
+        $sampleUser = (object) ['name' => Auth::user()?->name ?? 'Service Facturation'];
+
+        $makeVente = function () use ($boutique, $sampleClient, $sampleUser) {
+            $items = collect([
+                (object) [
+                    'produit' => (object) ['id' => 101, 'reference' => 'ART-01', 'nom' => 'Article Exemple Premium', 'categorie' => (object) ['nom' => 'Catalogue'], 'unite_base' => 'Unité', 'unite_conditionnement' => null, 'quantite_conditionnement' => 1],
+                    'quantite' => 2,
+                    'unite_vente' => 'Unité',
+                    'quantite_conditionnement' => 1,
+                    'prix_unitaire' => 75000,
+                    'montant_total' => 150000,
+                    'montant_consigne' => 0,
+                    'quantite_consigne' => 0,
+                    'numero_lot' => null,
+                    'date_peremption' => null,
+                    'numeros_serie' => [],
+                    'garantie_mois' => 6,
+                ],
+                (object) [
+                    'produit' => (object) ['id' => 102, 'reference' => 'ART-02', 'nom' => 'Accessoire Standard', 'categorie' => (object) ['nom' => 'Accessoires'], 'unite_base' => 'Unité', 'unite_conditionnement' => null, 'quantite_conditionnement' => 1],
+                    'quantite' => 3,
+                    'unite_vente' => 'Unité',
+                    'quantite_conditionnement' => 1,
+                    'prix_unitaire' => 15000,
+                    'montant_total' => 45000,
+                    'montant_consigne' => 0,
+                    'quantite_consigne' => 0,
+                    'numero_lot' => null,
+                    'date_peremption' => null,
+                    'numeros_serie' => [],
+                    'garantie_mois' => 0,
+                ],
+            ]);
+            return (object) [
+                'id' => 3695,
+                'date_vente' => now(),
+                'client' => $sampleClient,
+                'user' => $sampleUser,
+                'detailVentes' => $items,
+                'paiementsCredit' => collect(),
+                'montant_total' => 195000,
+                'montant_consigne_total' => 0,
+                'remise' => 0,
+                'montant_avance' => 100000,
+                'montant_restant' => 95000,
+                'type_paiement' => 'comptant',
+                'moyen_paiement' => 'especes',
+                'details_paiement' => null,
+                'reference_paiement' => null,
+            ];
+        };
+
+        if (in_array($type, ['facture', 'proforma', 'bordereau', 'recu_credit'], true)) {
+            $realVente = Vente::with(['detailVentes.produit', 'client', 'user', 'paiementsCredit.user'])
+                ->where('boutique_id', $boutique->id)
+                ->orderByDesc('id')
+                ->first();
+            $vente = $realVente ?: $makeVente();
+            if ($type === 'recu_credit') {
+                if (!$realVente) {
+                    $vente->type_paiement = 'credit';
+                }
+                return ['vente' => $vente, 'boutique' => $boutique, 'paiements' => $vente->paiementsCredit ?? collect(), 'date' => now()];
+            }
+            return [
+                'vente' => $vente,
+                'boutique' => $boutique,
+                'strategy' => \App\Services\NatureStrategyFactory::make($boutique),
+                'type' => $type,
+                'date' => now(),
+            ];
+        }
+
+        if ($type === 'bon_enlevement') {
+            $bon = (object) [
+                'id' => 1,
+                'reference' => 'BE-' . date('Ymd') . '-001',
+                'statut' => 'en_attente',
+                'vente_id' => 3695,
+                'date_emission' => now(),
+                'created_at' => now(),
+                'date_enlevement' => null,
+                'boutiqueEmettrice' => $boutique,
+                'entrepot' => $boutique,
+                'client' => $sampleClient,
+                'user' => $sampleUser,
+                'validePar' => null,
+                'recepteur_nom' => $sampleClient->nom,
+                'recepteur_telephone' => $sampleClient->telephone,
+                'chauffeur_immatriculation' => null,
+                'note' => null,
+                'motif_ou_note' => null,
+                'details' => collect([
+                    (object) [
+                        'produit_id' => 101,
+                        'emplacement' => 'Zone A — Allée 1',
+                        'produit' => (object) [
+                            'id' => 101,
+                            'nom' => 'Article Exemple Premium',
+                            'reference' => 'ART-01',
+                            'quantite_conditionnement' => 1,
+                            'unite_conditionnement' => null,
+                            'unite_base' => 'Unité',
+                        ],
+                        'quantite_commandee' => 5,
+                        'quantite_livree' => 0,
+                    ],
+                ]),
+            ];
+            return ['bon' => $bon, 'boutique' => $boutique, 'type' => $type, 'date' => now()];
+        }
+
+        if ($type === 'bon_commande_achat') {
+            $achat = (object) [
+                'id' => 1,
+                'reference' => 'ACH-' . date('Ymd') . '-EX01',
+                'statut' => 'recu',
+                'date_commande' => now(),
+                'date_reception' => now(),
+                'date_echeance' => now()->addDays(30),
+                'numero_facture_fournisseur' => 'BL-2026-009',
+                'fournisseur' => (object) ['entreprise' => 'Fournisseur Exemple SARL', 'nom' => 'Contact Achats', 'pays_ville' => 'Bamako, Mali', 'telephone' => '+223 70 00 00 00', 'nif' => null, 'rccm' => null],
+                'boutique' => $boutique,
+                'user' => $sampleUser,
+                'sous_total_ht' => 450000,
+                'frais_transport' => 25000,
+                'frais_douane' => 0,
+                'frais_manutention' => 5000,
+                'remise' => 0,
+                'montant_total' => 480000,
+                'montant_paye' => 300000,
+                'montant_restant' => 180000,
+                'moyen_paiement' => 'virement',
+                'type_paiement' => 'mixte',
+                'note' => null,
+                'paiements' => collect(),
+                'details' => collect([
+                    (object) [
+                        'produit_id' => 101,
+                        'produit' => (object) ['nom' => 'Marchandise Exemple', 'reference' => 'REF-01', 'unite_base' => 'Unité'],
+                        'unite_achat' => 'Carton',
+                        'quantite_conditionnement' => 10,
+                        'nombre_colis' => 3,
+                        'quantite_commandee' => 30,
+                        'quantite_recue' => 30,
+                        'prix_achat_unitaire' => 15000,
+                        'frais_approche_unitaire' => 1000,
+                        'cout_revient_unitaire' => 16000,
+                        'montant_ligne' => 450000,
+                    ],
+                ]),
+            ];
+            return ['achat' => $achat, 'boutique' => $boutique, 'type' => $type, 'date' => now()];
+        }
+
+        if ($type === 'balance') {
+            $comptaService = app(\App\Services\ComptaService::class);
+            return [
+                'boutique' => $boutique,
+                'balance' => $comptaService->getBalanceGenerale($boutique->id, null, null, false),
+                'filters' => ['start_date' => null, 'end_date' => null],
+                'date' => now(),
+            ];
+        }
+
+        if ($type === 'historique_ventes') {
+            $venteCtrl = app(VenteController::class);
+            $ventes = $venteCtrl->fetchFilteredHistorique((int) $boutique->id, request(), true);
+            $summary = $venteCtrl->summarizeHistorique($ventes, true);
+            return ['boutique' => $boutique, 'ventes' => $ventes, 'summary' => $summary, 'isAdmin' => true, 'filters' => [], 'date' => now()];
+        }
+
+        // rapport_journalier
+        $dailyCtrl = app(DailyReportController::class);
+        $data = $dailyCtrl->loadReportData($boutique->id, now()->format('Y-m-d'));
+        $data['boutique'] = $boutique;
+        return $data;
+    }
+
+    /**
+     * Prépare le logo de la boutique au format Base64 Data URI et injecte le thème documentaire actif.
+     */
+    private function prepareBoutiqueForPdf(array &$data, ?string $overrideModele = null, array $configOverride = []): void
     {
         if (isset($data['boutique']) && $data['boutique'] instanceof Boutique) {
             $boutique = clone $data['boutique'];
             $boutique->logo = $boutique->getLogoForPdf();
             $data['boutique'] = $boutique;
+            $data['docTheme'] = DocumentTheme::fromBoutique($boutique, $overrideModele, $configOverride);
+        } else {
+            $data['docTheme'] = DocumentTheme::fromBoutique(null, $overrideModele, $configOverride);
         }
     }
 

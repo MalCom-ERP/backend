@@ -4,47 +4,18 @@
 @section('orientation', 'landscape')
 
 @section('fixed_footer')
-    <div class="doc-footer-fixed">
-        <div><strong>{{ $boutique->nom ?? 'MalCom' }}</strong> • Registre d'audit des mouvements de stock certifié • MalCom Cloud v2.0</div>
-    </div>
+    @include('pdf.partials.footer', ['extraNote' => "Registre d'audit des mouvements de stock certifié • MalCom Cloud v2.0"])
 @endsection
 
 @section('content')
-    <!-- Header -->
-    <table class="header-table">
-        <tr>
-            <td style="width: 60%;">
-                <div style="font-size: 15pt; font-weight: 900; color: #0f172a; text-transform: uppercase; letter-spacing: 0.5px;">
-                    {{ $boutique->nom ?? 'MALCOM COMMERCE' }}
-                </div>
-                <div style="font-size: 7.5pt; color: #d97706; font-weight: bold; text-transform: uppercase; letter-spacing: 1px; margin-top: 2px;">
-                    Contrôle des Stocks & Registre des Mouvements
-                </div>
-                <div style="font-size: 8pt; color: #475569; margin-top: 4px;">
-                    {{ $boutique->adresse ?? '---' }} | Tél : {{ $boutique->telephone ?? '---' }}
-                </div>
-            </td>
-            <td style="width: 40%; text-align: right;">
-                <div class="doc-title-badge">
-                    REGISTRE D'INVENTAIRE
-                </div>
-                <table style="width: 100%; border: none; font-size: 8pt; margin-top: 2px;">
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1px 4px;">Date d'édition :</td>
-                        <td style="text-align: right; font-weight: bold; color: #0f172a;">{{ date('d/m/Y H:i') }}</td>
-                    </tr>
-                    @if ($filters['start_date'] || $filters['end_date'])
-                        <tr>
-                            <td style="text-align: right; color: #64748b; padding: 1px 4px;">Période auditée :</td>
-                            <td style="text-align: right; font-weight: bold; color: #047857;">
-                                {{ $filters['start_date'] ?? 'Origine' }} au {{ $filters['end_date'] ?? 'Ce jour' }}
-                            </td>
-                        </tr>
-                    @endif
-                </table>
-            </td>
-        </tr>
-    </table>
+    @include('pdf.partials.header', [
+        'docTitle' => "REGISTRE D'INVENTAIRE",
+        'subtitleOverride' => 'Contrôle des Stocks & Registre des Mouvements',
+        'metaRows' => array_values(array_filter([
+            ['label' => "Date d'édition", 'value' => date('d/m/Y H:i')],
+            ($filters['start_date'] || $filters['end_date']) ? ['label' => 'Période auditée', 'value' => ($filters['start_date'] ?? 'Origine') . ' au ' . ($filters['end_date'] ?? 'Ce jour')] : null,
+        ])),
+    ])
 
     <!-- Executive Stats Cards -->
     <table style="width: 100%; border-collapse: separate; border-spacing: 8px 0; margin-bottom: 12px;">

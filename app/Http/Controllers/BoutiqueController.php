@@ -156,6 +156,11 @@ class BoutiqueController extends Controller
                 'couleur_secondaire' => 'nullable|string',
                 'devise' => 'nullable|string',
                 'format_facture' => 'nullable|string',
+                'modele_facture' => 'nullable|string|in:default,carnet_uemoa,corporate_bandeau,minimal_swiss,industriel_grille,prestige_or',
+                'numero_nif' => 'nullable|string|max:80',
+                'numero_rccm' => 'nullable|string|max:120',
+                'compte_bancaire' => 'nullable|string|max:180',
+                'facture_config' => 'nullable|array',
                 'nature_id' => 'required|exists:natures,id',
                 'type_etablissement' => 'nullable|in:boutique,entrepot,hybride',
             ]);
@@ -235,6 +240,11 @@ class BoutiqueController extends Controller
                     'boutique.couleur_secondaire' => 'nullable|string',
                     'boutique.devise' => 'nullable|string',
                     'boutique.format_facture' => 'nullable|string',
+                    'boutique.modele_facture' => 'nullable|string|in:default,carnet_uemoa,corporate_bandeau,minimal_swiss,industriel_grille,prestige_or',
+                    'boutique.numero_nif' => 'nullable|string|max:80',
+                    'boutique.numero_rccm' => 'nullable|string|max:120',
+                    'boutique.compte_bancaire' => 'nullable|string|max:180',
+                    'boutique.facture_config' => 'nullable|array',
                     'boutique.nature_id' => 'required|exists:natures,id',
                     'boutique.type_etablissement' => 'nullable|in:boutique,entrepot,hybride',
                     
@@ -339,12 +349,38 @@ class BoutiqueController extends Controller
             'couleur_secondaire' => 'nullable|string',
             'devise' => 'nullable|string',
             'format_facture' => 'nullable|string',
+            'modele_facture' => 'nullable|string|in:default,carnet_uemoa,corporate_bandeau,minimal_swiss,industriel_grille,prestige_or',
+            'numero_nif' => 'nullable|string|max:80',
+            'numero_rccm' => 'nullable|string|max:120',
+            'compte_bancaire' => 'nullable|string|max:180',
+            'facture_config' => 'nullable|array',
             'nature_id' => 'required|exists:natures,id',
             'type_etablissement' => 'nullable|in:boutique,entrepot,hybride',
         ]);
 
         if (empty($fields['type_etablissement'])) {
             $fields['type_etablissement'] = $boutique->type_etablissement ?? 'boutique';
+        }
+
+        if ($request->filled('couleur_principale') || $request->filled('couleur_secondaire')) {
+            $existingCfg = is_array($boutique->facture_config) ? $boutique->facture_config : [];
+            $incomingCfg = is_array($fields['facture_config'] ?? null) ? $fields['facture_config'] : [];
+            $mergedCfg = array_merge($existingCfg, $incomingCfg);
+            $activeModele = \App\Support\DocumentTheme::normalizeModele(
+                $fields['modele_facture'] ?? ($boutique->modele_facture ?? 'default')
+            );
+            $palettes = is_array($mergedCfg['palette_par_modele'] ?? null) ? $mergedCfg['palette_par_modele'] : [];
+            $curPal = is_array($palettes[$activeModele] ?? null) ? $palettes[$activeModele] : [];
+            if ($request->filled('couleur_principale')) {
+                $curPal['primary'] = trim((string) $fields['couleur_principale']);
+            }
+            if ($request->filled('couleur_secondaire')) {
+                $curPal['secondary'] = trim((string) $fields['couleur_secondaire']);
+            }
+            $palettes[$activeModele] = $curPal;
+            $mergedCfg['palette_par_modele'] = $palettes;
+            $mergedCfg['utiliser_couleurs_modele'] = false;
+            $fields['facture_config'] = $mergedCfg;
         }
 
         $boutique->update($fields);

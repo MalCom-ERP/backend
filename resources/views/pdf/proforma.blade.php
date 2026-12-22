@@ -3,108 +3,82 @@
 @section('title', 'Facture Pro-Forma N° PRO-' . \Carbon\Carbon::parse($vente->date_vente)->format('Y') . '-' . str_pad($vente->id, 5, '0', STR_PAD_LEFT))
 
 @section('fixed_footer')
-    <div class="doc-footer-fixed">
-        <div><strong>{{ $boutique->nom ?? 'MalCom' }}</strong> • Facture Pro-Forma / Devis Commercial émis par MalCom Cloud v2.0</div>
-        <div style="margin-top: 1px;">Document prévisionnel sans déstockage physique ni valeur de reçu fiscal. Offre valable 30 jours à compter de la date d'émission.</div>
-    </div>
+    @include('pdf.partials.footer', [
+        'extraNote' => 'Facture Pro-Forma / Devis Commercial • Offre valable 30 jours sans déstockage physique'
+    ])
 @endsection
 
 @section('content')
-    <!-- Official Header -->
-    <table class="header-table">
-        <tr>
-            <td style="width: 58%;">
-                @if(!empty($boutique->logo))
-                    <div style="margin-bottom: 6px;">
-                        <img src="{{ $boutique->logo }}" style="max-height: 44px; max-width: 150px; object-fit: contain;">
-                    </div>
-                @endif
-                <div style="font-size: 14pt; font-weight: 900; color: {{ !empty($boutique->couleur_principale) ? $boutique->couleur_principale : '#0f172a' }}; text-transform: uppercase; letter-spacing: 0.5px;">
-                    {{ $boutique->nom ?? 'MALCOM COMMERCE' }}
-                </div>
-                <div style="font-size: 7.5pt; color: {{ !empty($boutique->couleur_secondaire) ? $boutique->couleur_secondaire : '#4f46e5' }}; font-weight: bold; text-transform: uppercase; letter-spacing: 0.8px; margin-top: 2px;">
-                    {{ $boutique->description ?? 'Proposition Commerciale & Facturation Pro-Forma' }}
-                </div>
-                <div style="font-size: 7.5pt; color: #64748b; margin-top: 5px; line-height: 1.4;">
-                    @if(!empty($boutique->adresse)) <div>{{ $boutique->adresse }}</div> @endif
-                    <div>Tél : {{ $boutique->telephone ?? '+223 00 00 00 00' }} @if(!empty($boutique->email)) | Email : {{ $boutique->email }} @endif</div>
-                    @if(!empty($boutique->nif) || !empty($boutique->rccm))
-                        <div style="font-size: 7pt; color: #94a3b8; margin-top: 2px;">
-                            @if(!empty($boutique->nif)) <span>NIF : <strong>{{ $boutique->nif }}</strong></span> @endif
-                            @if(!empty($boutique->rccm)) <span style="margin-left: 8px;">RCCM : <strong>{{ $boutique->rccm }}</strong></span> @endif
-                        </div>
-                    @endif
-                </div>
-            </td>
-            <td style="width: 42%; text-align: right;">
-                <div class="doc-title-badge" style="color: {{ !empty($boutique->couleur_principale) ? $boutique->couleur_principale : '#4f46e5' }};">
-                    FACTURE PRO-FORMA
-                </div>
-                <table style="width: 100%; border: none; font-size: 7.5pt; margin-top: 5px;">
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1.5px 4px;">Numéro Pro-Forma :</td>
-                        <td style="text-align: right; font-weight: 800; color: #0f172a; padding: 1.5px 0;">
-                            PRO-{{ \Carbon\Carbon::parse($vente->date_vente)->format('Y') }}-{{ str_pad($vente->id, 5, '0', STR_PAD_LEFT) }}
-                        </td>
-                    </tr>
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1.5px 4px;">Date d'émission :</td>
-                        <td style="text-align: right; font-weight: 600; color: #0f172a; padding: 1.5px 0;">
-                            {{ \Carbon\Carbon::parse($vente->date_vente)->format('d/m/Y H:i') }}
-                        </td>
-                    </tr>
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1.5px 4px;">Validité :</td>
-                        <td style="text-align: right; padding: 1.5px 0;">
-                            <span class="badge badge-info" style="background-color: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe;">30 JOURS</span>
-                        </td>
-                    </tr>
-                </table>
-            </td>
-        </tr>
-    </table>
+    @php
+        $docTheme = $docTheme ?? \App\Support\DocumentTheme::fromBoutique($boutique ?? null);
+        $activeModele = $docTheme['modele'] ?? 'default';
+        $proNum = 'PRO-' . \Carbon\Carbon::parse($vente->date_vente)->format('Y') . '-' . str_pad($vente->id, 5, '0', STR_PAD_LEFT);
+    @endphp
+    @if($activeModele === 'carnet_uemoa')
+        @php
+            $carnetItems = [];
+            foreach ($vente->detailVentes as $det) {
+                $carnetItems[] = [
+                    'qty' => $det->quantite,
+                    'label' => $det->produit->nom ?? 'Article',
+                    'sub' => '',
+                    'unit_price' => $det->prix_unitaire,
+                    'total' => $det->montant_total,
+                ];
+            }
+        @endphp
+        @include('pdf.partials.carnet_commercial', [
+            'carnetTitle' => 'PRO-FORMA N°',
+            'carnetNumber' => str_pad((string) $vente->id, 6, '0', STR_PAD_LEFT),
+            'carnetDate' => \Carbon\Carbon::parse($vente->date_vente)->format('d/m/Y'),
+            'carnetPartyLabel' => 'Client / Prospect :',
+            'carnetPartyName' => ($vente->client && $vente->client->nom !== 'ANONYME') ? $vente->client->nom : 'CLIENT / PROSPECT',
+            'carnetPartyAddress' => $vente->client->adresse ?? '',
+            'carnetPartyPhone' => $vente->client->telephone ?? '',
+            'carnetItems' => $carnetItems,
+            'carnetShowPrices' => true,
+            'carnetRemise' => (float) ($vente->remise ?? 0),
+            'carnetTotal' => (float) $vente->montant_total,
+            'carnetAmountPrefix' => 'Arrêté la présente pro-forma à la somme de :',
+            'carnetExtraInfo' => 'Offre valable 30 jours. Sans valeur de reçu fiscal ni déstockage physique.',
+        ])
+    @else
+    @php
+        $proMetaRows = [
+            ['label' => 'Numéro Pro-Forma', 'value' => $proNum],
+            ['label' => "Date d'émission", 'value' => \Carbon\Carbon::parse($vente->date_vente)->format('d/m/Y H:i')],
+            ['label' => 'Validité', 'value' => '<span class="badge badge-info">30 JOURS</span>', 'is_html' => true],
+        ];
+        $proPartyLines = [];
+        if ($vente->client && $vente->client->telephone) {
+            $proPartyLines[] = 'Tél : <strong>' . e($vente->client->telephone) . '</strong>';
+        }
+        if ($vente->client && !empty($vente->client->adresse)) {
+            $proPartyLines[] = 'Adresse : ' . e($vente->client->adresse);
+        }
+        $proDetailsRows = [
+            ['label' => 'Agent commercial', 'value' => $vente->user->name ?? 'Service Vente'],
+            ['label' => 'Déstockage physique', 'value' => 'À confirmation', 'color' => '#4f46e5'],
+            ['label' => 'Devise', 'value' => ($boutique->devise ?? 'FCFA') . ' (Zone UEMOA)', 'color' => '#b45309'],
+        ];
+    @endphp
+    @include('pdf.partials.header', [
+        'docTitle' => 'FACTURE PRO-FORMA',
+        'docNumber' => $activeModele === 'default' ? null : $proNum,
+        'metaRows' => $proMetaRows,
+        'hideHeaderMeta' => ($activeModele === 'minimal_swiss'),
+        'heroAmountLabel' => 'TOTAL PRO-FORMA',
+        'heroAmount' => number_format((float) $vente->montant_total, 0, ',', ' ') . ' ' . ($boutique->devise ?? 'FCFA'),
+    ])
 
-    <!-- Parties Information -->
-    <table class="info-card-table">
-        <tr>
-            <td style="width: 48%; padding-right: 15px;">
-                <div class="info-card">
-                    <div class="info-card-title">PROPOSITION DESTINÉE À (CLIENT)</div>
-                    <div style="font-size: 9.5pt; font-weight: 800; color: #0f172a; text-transform: uppercase; margin-top: 4px;">
-                        {{ ($vente->client && $vente->client->nom !== 'ANONYME') ? $vente->client->nom : 'CLIENT / PROSPECT' }}
-                    </div>
-                    <div style="font-size: 7.5pt; color: #475569; margin-top: 3px; line-height: 1.35;">
-                        @if($vente->client && $vente->client->telephone)
-                            <div>Tél : <strong>{{ $vente->client->telephone }}</strong></div>
-                        @endif
-                        @if($vente->client && !empty($vente->client->adresse))
-                            <div>Adresse : {{ $vente->client->adresse }}</div>
-                        @endif
-                    </div>
-                </div>
-            </td>
-            <td style="width: 4%;"></td>
-            <td style="width: 48%;">
-                <div class="info-card">
-                    <div class="info-card-title">CONDITIONS COMMERCIALES</div>
-                    <table style="width: 100%; border: none; font-size: 7.5pt; margin-top: 3px;">
-                        <tr>
-                            <td style="color: #64748b; padding: 1.5px 0;">Agent commercial :</td>
-                            <td style="text-align: right; font-weight: 700; color: #0f172a;">{{ $vente->user->name ?? 'Service Vente' }}</td>
-                        </tr>
-                        <tr>
-                            <td style="color: #64748b; padding: 1.5px 0;">Déstockage physique :</td>
-                            <td style="text-align: right; font-weight: 700; color: #4f46e5;">À confirmation</td>
-                        </tr>
-                        <tr>
-                            <td style="color: #64748b; padding: 1.5px 0;">Devise de règlement :</td>
-                            <td style="text-align: right; font-weight: 700; color: #b45309;">{{ $boutique->devise ?? 'FCFA' }} (Zone UEMOA)</td>
-                        </tr>
-                    </table>
-                </div>
-            </td>
-        </tr>
-    </table>
+    @include('pdf.partials.parties_block', [
+        'partyTitle' => 'PROPOSITION DESTINÉE À (CLIENT)',
+        'partyName' => ($vente->client && $vente->client->nom !== 'ANONYME') ? $vente->client->nom : 'CLIENT / PROSPECT',
+        'partyLines' => $proPartyLines,
+        'detailsTitle' => 'CONDITIONS COMMERCIALES',
+        'detailsRows' => $proDetailsRows,
+        'docMetaRows' => $proMetaRows,
+    ])
 
     <!-- Line Items Table (Using standard .table-data) -->
     <table class="table-data">
@@ -173,6 +147,7 @@
         $remise = (float)($vente->remise ?? 0);
         $netCommercial = ($vente->montant_total > 0) ? (float)$vente->montant_total : ($calcSubtotal - $remise);
     @endphp
+    <div class="doc-closing-block">
     <table style="width: 100%; border-collapse: collapse; margin-top: 6px;">
         <tr>
             <td style="width: 52%; vertical-align: top; padding-right: 15px;">
@@ -211,25 +186,12 @@
         </tr>
     </table>
 
-    <!-- Signatures -->
-    <div style="margin-top: 30px; page-break-inside: avoid;">
-        <table style="width: 100%; border: none;">
-            <tr>
-                <td style="width: 50%; text-align: left; vertical-align: top;">
-                    <div style="font-size: 7.5pt; font-weight: 800; color: #0f172a; text-transform: uppercase;">
-                        POUR LA BOUTIQUE / LE SERVICE COMMERCIAL
-                    </div>
-                    <div style="font-size: 6.5pt; color: #64748b; margin-top: 1px;">Visa & Cachet</div>
-                    <div style="margin-top: 45px; border-bottom: 1px dashed #cbd5e1; width: 75%;"></div>
-                </td>
-                <td style="width: 50%; text-align: right; vertical-align: top;">
-                    <div style="font-size: 7.5pt; font-weight: 800; color: #0f172a; text-transform: uppercase;">
-                        BON POUR ACCORD & CONFIRMATION
-                    </div>
-                    <div style="font-size: 6.5pt; color: #64748b; margin-top: 1px;">Date, Nom et Signature du Client</div>
-                    <div style="margin-top: 45px; border-bottom: 1px dashed #cbd5e1; width: 75%; margin-left: auto;"></div>
-                </td>
-            </tr>
-        </table>
+    @include('pdf.partials.amount_and_signatures', [
+        'amountWords' => $netCommercial,
+        'amountWordsPrefix' => 'Arrêté la présente pro-forma à la somme de :',
+        'sigClientLabel' => 'Bon pour accord & confirmation',
+        'sigBoutiqueLabel' => 'Pour la Boutique / Service Commercial',
+    ])
     </div>
+    @endif
 @endsection

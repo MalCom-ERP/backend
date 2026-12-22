@@ -3,15 +3,14 @@
 @section('title', 'Rapport Hebdomadaire — Semaine ' . ($periode['semaine_iso'] ?? '') . ' (' . ($periode['start_fr'] ?? '') . ' - ' . ($periode['end_fr'] ?? '') . ')')
 
 @section('fixed_footer')
-    <div class="doc-footer-fixed">
-        <div><strong>{{ $boutique->nom ?? 'MalCom' }}</strong> • Synthèse hebdomadaire de gestion (sans détail nominatif des articles) • MalCom Cloud v2.0</div>
-    </div>
+    @include('pdf.partials.footer', ['extraNote' => 'Synthèse hebdomadaire de gestion • MalCom Cloud v2.0'])
 @endsection
 
 @php
     $devise = $boutique->devise ?? 'FCFA';
-    $brandPrimary = !empty($boutique->couleur_principale) ? $boutique->couleur_principale : '#0f172a';
-    $brandSecondary = !empty($boutique->couleur_secondaire) ? $boutique->couleur_secondaire : '#4f46e5';
+    $docTheme = $docTheme ?? \App\Support\DocumentTheme::fromBoutique($boutique ?? null);
+    $brandPrimary = $docTheme['primary'];
+    $brandSecondary = $docTheme['secondary'];
     $totalEncaisse = max(1, (float) ($totaux['total_encaisse_reel'] ?? 0));
     $varCa = $comparaison['variation_ca_pct'] ?? null;
     $varVtes = $comparaison['variation_ventes_pct'] ?? null;
@@ -21,50 +20,15 @@
 @endphp
 
 @section('content')
-    <!-- En-tête Exécutif -->
-    <table class="header-table">
-        <tr>
-            <td style="width: 56%;">
-                @if(!empty($boutique->logo))
-                    <div style="margin-bottom: 5px;">
-                        <img src="{{ $boutique->logo }}" style="max-height: 40px; max-width: 140px; object-fit: contain;">
-                    </div>
-                @endif
-                <div style="font-size: 14pt; font-weight: 900; color: {{ $brandPrimary }}; text-transform: uppercase; letter-spacing: 0.5px;">
-                    {{ $boutique->nom ?? 'MALCOM COMMERCE' }}
-                </div>
-                <div style="font-size: 7.5pt; color: {{ $brandSecondary }}; font-weight: bold; text-transform: uppercase; letter-spacing: 0.9px; margin-top: 2px;">
-                    Rapport Hebdomadaire de Performance &amp; Trésorerie
-                </div>
-                <div style="font-size: 7.5pt; color: #475569; margin-top: 4px;">
-                    {{ $boutique->adresse ?? '---' }} | Tél : {{ $boutique->telephone ?? '---' }}
-                </div>
-            </td>
-            <td style="width: 44%; text-align: right;">
-                <div class="doc-title-badge">
-                    RAPPORT DE LA SEMAINE
-                </div>
-                <table style="width: 100%; border: none; font-size: 7.5pt; margin-top: 2px;">
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1px 4px;">Semaine ISO :</td>
-                        <td style="text-align: right; font-weight: 900; color: #0f172a;">
-                            Semaine {{ str_pad((string) ($periode['semaine_iso'] ?? ''), 2, '0', STR_PAD_LEFT) }} / {{ $periode['annee'] ?? '' }}
-                        </td>
-                    </tr>
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1px 4px;">Période auditée :</td>
-                        <td style="text-align: right; font-weight: 900; color: #0f172a;">
-                            Du {{ $periode['start_fr'] ?? '' }} au {{ $periode['end_fr'] ?? '' }} ({{ $periode['jours_count'] ?? 7 }} j)
-                        </td>
-                    </tr>
-                    <tr>
-                        <td style="text-align: right; color: #64748b; padding: 1px 4px;">Date d'édition :</td>
-                        <td style="text-align: right; font-weight: bold; color: #475569;">{{ date('d/m/Y H:i') }}</td>
-                    </tr>
-                </table>
-            </td>
-        </tr>
-    </table>
+    @include('pdf.partials.header', [
+        'docTitle' => 'RAPPORT DE LA SEMAINE',
+        'subtitleOverride' => 'Rapport Hebdomadaire de Performance & Trésorerie',
+        'metaRows' => [
+            ['label' => 'Semaine ISO', 'value' => 'Semaine ' . str_pad((string) ($periode['semaine_iso'] ?? ''), 2, '0', STR_PAD_LEFT) . ' / ' . ($periode['annee'] ?? '')],
+            ['label' => 'Période auditée', 'value' => 'Du ' . ($periode['start_fr'] ?? '') . ' au ' . ($periode['end_fr'] ?? '') . ' (' . ($periode['jours_count'] ?? 7) . ' j)'],
+            ['label' => "Date d'édition", 'value' => date('d/m/Y H:i')],
+        ],
+    ])
 
     <!-- Ligne KPI Exécutive (4 cartes) -->
     <table style="width: 100%; border-collapse: separate; border-spacing: 5px 0; margin-bottom: 10px;">

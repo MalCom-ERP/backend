@@ -28,12 +28,16 @@ class Boutique extends Model
         'couleur_secondaire',
         'devise',
         'format_facture',
+        'modele_facture',
         'nature_id',
         'type_etablissement',
         'tva_active',
         'taux_tva',
         'inventaire_permanent',
         'numero_nif',
+        'numero_rccm',
+        'compte_bancaire',
+        'facture_config',
         'date_expiration_licence'
     ];
 
@@ -43,7 +47,18 @@ class Boutique extends Model
         'tva_active' => 'boolean',
         'taux_tva' => 'float',
         'inventaire_permanent' => 'boolean',
+        'facture_config' => 'array',
     ];
+
+    public function getNifAttribute($value): ?string
+    {
+        return $value ?: ($this->attributes['numero_nif'] ?? null);
+    }
+
+    public function getRccmAttribute($value): ?string
+    {
+        return $value ?: ($this->attributes['numero_rccm'] ?? null);
+    }
 
     /**
      * Nettoie/normalise le logo de la boutique (ignore les base64 tronqués et normalise /api/media).
