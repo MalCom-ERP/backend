@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Annee;
 use App\Models\Boutique;
 use App\Models\ComptaAuditLog;
 use App\Models\EcritureComptable;
@@ -101,7 +102,8 @@ class ComptaProController extends Controller
     {
         $boutiqueId = (int) $this->getBoutiqueId();
         if (!$boutiqueId) return response()->json(['message' => 'Boutique non identifiée.'], 400);
-        $this->comptaPro->ensureExerciceActif($boutiqueId, (int) date('Y'));
+        $activeYear = Annee::resolveActiveYear($boutiqueId);
+        $this->comptaPro->ensureExerciceActif($boutiqueId, $activeYear);
         $exercices = ExerciceComptable::with('cloturePar:id,name')->where('boutique_id', $boutiqueId)->orderByDesc('code')->get();
         return response()->json($exercices, 200);
     }
@@ -114,12 +116,25 @@ class ComptaProController extends Controller
             'libelle' => 'required|string|max:120',
             'date_debut' => 'required|date',
             'date_fin' => 'required|date|after_or_equal:date_debut',
+            'activer' => 'nullable|boolean',
         ]);
 
         $ex = ExerciceComptable::firstOrCreate(
             ['boutique_id' => $boutiqueId, 'code' => $data['code']],
             ['libelle' => $data['libelle'], 'date_debut' => $data['date_debut'], 'date_fin' => $data['date_fin'], 'statut' => 'ouvert']
         );
+
+        $yr = (int) substr((string) $data['code'], 0, 4);
+        if ($yr >= 2000 && $yr <= 2100) {
+            if ($request->boolean('activer', false)) {
+                Annee::activateForGroup($boutiqueId, $yr);
+            } else {
+                Annee::firstOrCreate(
+                    ['annee' => $yr, 'boutique_id' => $boutiqueId],
+                    ['is_active' => false]
+                );
+            }
+        }
 
         return response()->json(['message' => 'Exercice prêt.', 'exercice' => $ex], 201);
     }
@@ -342,7 +357,7 @@ class ComptaProController extends Controller
     public function immobilisationsDoterExercice(Request $request)
     {
         $boutiqueId = (int) $this->getBoutiqueId();
-        $exCode = $request->input('exercice_code', date('Y'));
+        $exCode = $request->input('exercice_code', (string) Annee::resolveActiveYear($boutiqueId));
         $immos = Immobilisation::where('boutique_id', $boutiqueId)->where('statut', 'en_service')->get();
         $ok = 0;
         $skipped = 0;

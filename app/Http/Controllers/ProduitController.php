@@ -1507,13 +1507,14 @@ class ProduitController extends Controller
     {
         $boutique_id = $this->getBoutiqueId();
         $todayStr = Carbon::today()->format('Y-m-d');
+        $activeYear = \App\Models\Annee::resolveActiveYear($boutique_id ? (int) $boutique_id : null);
 
         $payload = BoutiqueCacheService::remember(
             $boutique_id,
             'dashboard',
-            "summary_{$todayStr}",
+            "summary_{$todayStr}_{$activeYear}",
             30,
-            function () use ($boutique_id, $todayStr) {
+            function () use ($boutique_id, $todayStr, $activeYear) {
                 $produit_count = Stock::where('boutique_id', $boutique_id)
                     ->whereHas('produit')
                     ->where('quantite', '>', 0)
@@ -1538,7 +1539,7 @@ class ProduitController extends Controller
                     'total_stock' => (float)$total_stock,
                     'ventes_jour' => $ventes_jour,
                     'categorie_count' => $categorie_count,
-                    'annee_active' => now()->year
+                    'annee_active' => $activeYear
                 ];
             }
         );

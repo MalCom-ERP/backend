@@ -149,7 +149,8 @@ class ExpenseController extends Controller
             $query->where('boutique_id', $boutiqueId);
         }
 
-        $year = $request->get('year', date('Y'));
+        $defaultYear = \App\Models\Annee::resolveActiveYear($boutiqueId ? (int) $boutiqueId : null);
+        $year = (int) ($request->get('year') ?: $defaultYear);
         $month = $request->get('month', date('m'));
         
         $totalByYear = (clone $query)->whereYear('date', $year)->sum('montant');
@@ -181,7 +182,8 @@ class ExpenseController extends Controller
             'monthly_evolution' => $monthlyEvolution ?? [],
             'breakdown_by_type' => $breakdownByType ?? [],
             'breakdown_by_mode' => $breakdownByMode ?? [],
-            'year' => $year ?? date('Y'),
+            'year' => $year,
+            'annee_active' => $defaultYear,
             'month' => $month ?? date('m')
         ]);
     }

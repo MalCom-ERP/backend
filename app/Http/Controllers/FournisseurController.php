@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Annee;
 use App\Models\Boutique;
 use App\Models\CommandeAchat;
 use App\Models\CommandeAchatDetail;
@@ -43,7 +44,39 @@ class FournisseurController extends Controller
     }
 
     /**
-     * Liste des fournisseurs avec agrégats d'achats et dettes (Compte 401)
+     * Applique un filtre exercice (année) ou plage de dates sur une requête Eloquent.
+     * Retourne le libellé de filtre actif ('tous', 'periode', ou 'YYYY').
+     */
+    private function applyPeriodFilter($query, Request $request, string $column = 'date_commande'): string
+    {
+        $dateDebut = $request->input('date_debut');
+        $dateFin = $request->input('date_fin');
+
+        if (!empty($dateDebut) || !empty($dateFin)) {
+            if (!empty($dateDebut)) {
+                $query->whereDate($column, '>=', $dateDebut);
+            }
+            if (!empty($dateFin)) {
+                $query->whereDate($column, '<=', $dateFin);
+            }
+            return 'periode';
+        }
+
+        $annee = trim((string) $request->input('annee', ''));
+        if ($annee !== '' && strtolower($annee) !== 'tous' && strtolower($annee) !== 'all') {
+            $yr = (int) $annee;
+            if ($yr >= 2000 && $yr <= 2100) {
+                $query->whereYear($column, $yr);
+                return (string) $yr;
+            }
+        }
+
+        return 'tous';
+    }
+
+    /**
+     * Liste des fournisseurs avec agrégats d'achats (filtrables par exercice/dates)
+     * et dettes globales Compte 401 (toujours visibles toutes années confondues).
      */
     public function index(Request $request)
     {
@@ -63,8 +96,21 @@ class FournisseurController extends Controller
 
         // Calcul des statistiques par fournisseur sur la boutique active (ou tout le groupe si demandé)
         $scopeGroup = $request->boolean('scope_group', false);
-        $dateDebut = $request->input('date_debut');
-        $dateFin = $request->input('date_fin');
+        $anneeActive = Annee::resolveActiveYear((int) $boutiqueId);
+        $availableYears = Annee::listAvailableYears((int) $boutiqueId, $scopeGroup);
+
+        $achatsAllQuery = CommandeAchat::where('statut', '!=', 'annule');
+        if ($scopeGroup) {
+            $achatsAllQuery->whereIn('boutique_id', $groupIds);
+        } else {
+            $achatsAllQuery->where('boutique_id', $boutiqueId);
+        }
+        $achatsAll = $achatsAllQuery->get();
+
+        // Dettes 401 globales ouvertes (toutes années confondues, non masquées lors d'un changement d'exercice)
+        $openGlobal401 = $achatsAll->filter(fn ($a) => $a->statut === 'recu' && (float) $a->montant_restant > 0.005);
+        $openGlobalByFournisseur = $openGlobal401->groupBy('fournisseur_id');
+        $allByFournisseur = $achatsAll->groupBy('fournisseur_id');
 
         $achatsQuery = CommandeAchat::where('statut', '!=', 'annule');
         if ($scopeGroup) {
@@ -72,12 +118,7 @@ class FournisseurController extends Controller
         } else {
             $achatsQuery->where('boutique_id', $boutiqueId);
         }
-        if (!empty($dateDebut)) {
-            $achatsQuery->whereDate('date_commande', '>=', $dateDebut);
-        }
-        if (!empty($dateFin)) {
-            $achatsQuery->whereDate('date_commande', '<=', $dateFin);
-        }
+        $anneeFiltre = $this->applyPeriodFilter($achatsQuery, $request, 'date_commande');
         $achats = $achatsQuery->get();
 
         // Agrégats articles par fournisseur (évite N+1 requêtes)
@@ -103,8 +144,8 @@ class FournisseurController extends Controller
             }
         }
 
-        // Dernière date de paiement par fournisseur
-        $allAchatIds = $achats->pluck('id')->all();
+        // Dernière date de paiement par fournisseur (toutes années pour fidélité de suivi)
+        $allAchatIds = $achatsAll->pluck('id')->all();
         $dernierPaiementByFournisseur = [];
         if (!empty($allAchatIds)) {
             $payRows = DB::table('paiements_fournisseurs')
@@ -126,22 +167,24 @@ class FournisseurController extends Controller
         $grandTotalFrais = (float) $achatsRecusGlobal->sum(fn ($a) => (float) $a->frais_transport + (float) $a->frais_douane + (float) $a->frais_manutention);
         $grandTotalRemises = (float) $achatsRecusGlobal->sum('remise');
 
-        $enriched = $fournisseurs->map(function ($f) use ($parFournisseur, $today, $grandTotalAchats, $articleStatsByFournisseur, $dernierPaiementByFournisseur) {
+        $enriched = $fournisseurs->map(function ($f) use ($parFournisseur, $openGlobalByFournisseur, $allByFournisseur, $today, $grandTotalAchats, $articleStatsByFournisseur, $dernierPaiementByFournisseur) {
             $list = $parFournisseur->get($f->id, collect());
             $recus = $list->where('statut', 'recu');
             $enCommande = $list->where('statut', 'en_commande');
+            $openList = $openGlobalByFournisseur->get($f->id, collect());
+            $allList = $allByFournisseur->get($f->id, collect());
 
             $sousTotalMarchandises = (float) $recus->sum('sous_total_ht');
             $totalFraisApproche = (float) $recus->sum(fn ($a) => (float) $a->frais_transport + (float) $a->frais_douane + (float) $a->frais_manutention);
             $totalRemises = (float) $recus->sum('remise');
             $totalAchats = (float) $recus->sum('montant_total');
             $totalPaye = (float) $recus->sum('montant_paye');
-            $detteActuelle = (float) $recus->sum('montant_restant');
+            $dettePeriode = (float) $recus->sum('montant_restant');
+            $detteGlobale401 = (float) $openList->sum('montant_restant');
 
-            $echuesList = $list->filter(function ($a) use ($today) {
-                return (float) $a->montant_restant > 0
-                    && $a->date_echeance
-                    && Carbon::parse($a->date_echeance)->lt($today);
+            // Les factures échues sont évaluées sur l'ensemble des dettes 401 ouvertes (toutes années)
+            $echuesList = $openList->filter(function ($a) use ($today) {
+                return $a->date_echeance && Carbon::parse($a->date_echeance)->lt($today);
             });
             $dettesEchuesMontant = (float) $echuesList->sum('montant_restant');
 
@@ -151,7 +194,7 @@ class FournisseurController extends Controller
             $partAchatsPct = $grandTotalAchats > 0 ? round(($totalAchats / $grandTotalAchats) * 100, 1) : 0;
 
             $artInfo = $articleStatsByFournisseur[(int) $f->id] ?? ['articles_distincts_count' => 0, 'quantite_totale_achetee' => 0];
-            $dernierAchat = $recus->max('date_commande') ?: $list->max('date_commande');
+            $dernierAchat = $recus->max('date_commande') ?: $allList->where('statut', 'recu')->max('date_commande') ?: $allList->max('date_commande');
             $dernierAchatDate = $dernierAchat ? Carbon::parse($dernierAchat)->format('Y-m-d') : null;
             $dernierPaiementDate = $dernierPaiementByFournisseur[(int) $f->id] ?? null;
 
@@ -161,11 +204,15 @@ class FournisseurController extends Controller
             $arr['total_remises'] = round($totalRemises, 2);
             $arr['total_achats'] = round($totalAchats, 2);
             $arr['total_paye'] = round($totalPaye, 2);
-            $arr['dette_actuelle'] = round($detteActuelle, 2);
+            $arr['dette_periode'] = round($dettePeriode, 2);
+            $arr['dette_globale_401'] = round($detteGlobale401, 2);
+            $arr['dette_actuelle'] = round($detteGlobale401, 2);
+            $arr['factures_impayees_globales'] = $openList->count();
             $arr['dettes_echues_montant'] = round($dettesEchuesMontant, 2);
             $arr['commandes_count'] = $list->count();
             $arr['receptions_count'] = $receptionsCount;
             $arr['en_commande_count'] = $enCommande->count();
+            $arr['en_commande_count_globales'] = $allList->where('statut', 'en_commande')->count();
             $arr['factures_echues_count'] = $echuesList->count();
             $arr['panier_moyen'] = $panierMoyen;
             $arr['taux_reglement_pct'] = $tauxReglement;
@@ -177,11 +224,10 @@ class FournisseurController extends Controller
             return $arr;
         });
 
-        $echuesGlobal = $achats->filter(function ($a) use ($today) {
-            return (float) $a->montant_restant > 0
-                && $a->date_echeance
-                && Carbon::parse($a->date_echeance)->lt($today);
+        $echuesGlobal = $openGlobal401->filter(function ($a) use ($today) {
+            return $a->date_echeance && Carbon::parse($a->date_echeance)->lt($today);
         });
+        $detteGlobale401Total = round((float) $openGlobal401->sum('montant_restant'), 2);
 
         $stats = [
             'total_fournisseurs' => $fournisseurs->where('is_active', true)->count(),
@@ -192,9 +238,13 @@ class FournisseurController extends Controller
             'total_frais_approche' => round($grandTotalFrais, 2),
             'total_remises' => round($grandTotalRemises, 2),
             'total_paye' => round($grandTotalPaye, 2),
-            'total_dettes_401' => round((float) $achats->sum('montant_restant'), 2),
+            'dette_periode' => round((float) $achatsRecusGlobal->sum('montant_restant'), 2),
+            'dette_globale_401' => $detteGlobale401Total,
+            'total_dettes_401' => $detteGlobale401Total,
+            'factures_impayees_globales' => $openGlobal401->count(),
             'dettes_echues_montant' => round((float) $echuesGlobal->sum('montant_restant'), 2),
             'commandes_en_attente' => $achats->where('statut', 'en_commande')->count(),
+            'commandes_en_attente_globales' => $achatsAll->where('statut', 'en_commande')->count(),
             'factures_echues_count' => $echuesGlobal->count(),
             'taux_reglement_global' => $grandTotalAchats > 0 ? round(($grandTotalPaye / $grandTotalAchats) * 100, 1) : 100,
         ];
@@ -202,6 +252,9 @@ class FournisseurController extends Controller
         return response()->json([
             'fournisseurs' => $enriched->values(),
             'stats' => $stats,
+            'available_years' => $availableYears,
+            'annee_active' => $anneeActive,
+            'annee_filtre' => $anneeFiltre,
         ], 200);
     }
 
@@ -332,6 +385,41 @@ class FournisseurController extends Controller
             ->findOrFail($id);
 
         $scopeGroup = $request->boolean('scope_group', false);
+        $anneeActive = Annee::resolveActiveYear((int) $boutiqueId);
+        $availableYears = Annee::listAvailableYears((int) $boutiqueId, $scopeGroup);
+
+        $achatsAllQuery = CommandeAchat::with(self::ACHAT_RELATIONS)
+            ->where('fournisseur_id', $fournisseur->id);
+        if ($scopeGroup) {
+            $achatsAllQuery->whereIn('boutique_id', $groupIds);
+        } else {
+            $achatsAllQuery->where('boutique_id', $boutiqueId);
+        }
+        $achatsAll = $achatsAllQuery->orderByDesc('date_commande')->orderByDesc('id')->get();
+
+        // Ajouter les années propres aux commandes de ce fournisseur si non encore présentes
+        foreach ($achatsAll as $ac) {
+            if ($ac->date_commande) {
+                $yr = (int) Carbon::parse($ac->date_commande)->year;
+                if ($yr >= 2000 && $yr <= 2100 && !in_array($yr, $availableYears, true)) {
+                    $availableYears[] = $yr;
+                }
+            }
+        }
+        $availableYears = array_values(array_unique($availableYears));
+        rsort($availableYears);
+
+        // Dettes 401 globales ouvertes (toutes années confondues, ordonnées FIFO pour règlement intégral)
+        $dettesOuvertes = $achatsAll
+            ->filter(fn ($a) => $a->statut === 'recu' && (float) $a->montant_restant > 0.005)
+            ->sortBy(function ($a) {
+                $echeance = $a->date_echeance ? Carbon::parse($a->date_echeance)->format('Y-m-d') : ($a->date_commande ? Carbon::parse($a->date_commande)->format('Y-m-d') : '9999-12-31');
+                $cmd = $a->date_commande ? Carbon::parse($a->date_commande)->format('Y-m-d') : '9999-12-31';
+                return $echeance . '|' . $cmd . '|' . str_pad((string) $a->id, 10, '0', STR_PAD_LEFT);
+            })
+            ->values();
+
+        // Achats filtrés par exercice / plage de dates
         $achatsQuery = CommandeAchat::with(self::ACHAT_RELATIONS)
             ->where('fournisseur_id', $fournisseur->id);
         if ($scopeGroup) {
@@ -339,20 +427,21 @@ class FournisseurController extends Controller
         } else {
             $achatsQuery->where('boutique_id', $boutiqueId);
         }
-
+        $anneeFiltre = $this->applyPeriodFilter($achatsQuery, $request, 'date_commande');
         $achats = $achatsQuery->orderByDesc('date_commande')->orderByDesc('id')->get();
-        $achatIds = $achats->pluck('id')->all();
 
-        $paiements = !empty($achatIds)
-            ? PaiementFournisseur::with([
+        // Paiements rattachés au fournisseur (filtrés par date_paiement si filtre période actif)
+        $allAchatIds = $achatsAll->pluck('id')->all();
+        if (!empty($allAchatIds)) {
+            $payQuery = PaiementFournisseur::with([
                 'commandeAchat:id,reference,date_commande,numero_facture_fournisseur,montant_total,montant_paye,montant_restant,statut',
                 'user:id,name',
-            ])
-                ->whereIn('commande_achat_id', $achatIds)
-                ->orderByDesc('date_paiement')
-                ->orderByDesc('id')
-                ->get()
-            : collect();
+            ])->whereIn('commande_achat_id', $allAchatIds);
+            $this->applyPeriodFilter($payQuery, $request, 'date_paiement');
+            $paiements = $payQuery->orderByDesc('date_paiement')->orderByDesc('id')->get();
+        } else {
+            $paiements = collect();
+        }
 
         $actifs = $achats->where('statut', '!=', 'annule');
         $recus = $achats->where('statut', 'recu');
@@ -360,8 +449,9 @@ class FournisseurController extends Controller
 
         $totalAchats = (float) $recus->sum('montant_total');
         $totalPaye = (float) $recus->sum('montant_paye');
-        $detteActuelle = (float) $recus->sum('montant_restant');
-        $echues = $actifs->filter(fn ($a) => (float) $a->montant_restant > 0 && $a->date_echeance && Carbon::parse($a->date_echeance)->lt($today));
+        $dettePeriode = (float) $recus->sum('montant_restant');
+        $detteGlobale401 = (float) $dettesOuvertes->sum('montant_restant');
+        $echues = $dettesOuvertes->filter(fn ($a) => $a->date_echeance && Carbon::parse($a->date_echeance)->lt($today));
 
         // Top produits fournis & derniers prix / coûts débarqués
         $produitsMap = [];
@@ -411,7 +501,10 @@ class FournisseurController extends Controller
             'total_remises' => round((float) $recus->sum('remise'), 2),
             'total_achats' => round($totalAchats, 2),
             'total_paye' => round($totalPaye, 2),
-            'dette_actuelle' => round($detteActuelle, 2),
+            'dette_periode' => round($dettePeriode, 2),
+            'dette_globale_401' => round($detteGlobale401, 2),
+            'dette_actuelle' => round($detteGlobale401, 2),
+            'factures_impayees_globales' => $dettesOuvertes->count(),
             'dettes_echues_montant' => round((float) $echues->sum('montant_restant'), 2),
             'factures_echues_count' => $echues->count(),
             'panier_moyen' => $receptionsCount > 0 ? round($totalAchats / $receptionsCount, 2) : 0,
@@ -429,6 +522,10 @@ class FournisseurController extends Controller
             'achats' => $achats->values(),
             'paiements' => $paiements->values(),
             'top_produits' => $topProduits,
+            'dettes_ouvertes' => $dettesOuvertes,
+            'available_years' => $availableYears,
+            'annee_active' => $anneeActive,
+            'annee_filtre' => $anneeFiltre,
         ], 200);
     }
 
@@ -456,6 +553,9 @@ class FournisseurController extends Controller
             return response()->json(['message' => 'Boutique non identifiée'], 400);
         }
 
+        $anneeActive = Annee::resolveActiveYear((int) $boutiqueId);
+        $availableYears = Annee::listAvailableYears((int) $boutiqueId);
+
         $query = CommandeAchat::with(self::ACHAT_RELATIONS)
             ->where('boutique_id', $boutiqueId);
 
@@ -470,41 +570,70 @@ class FournisseurController extends Controller
         $paiementStatut = $request->input('paiement_statut');
         $todayStr = Carbon::today()->format('Y-m-d');
         if ($paiementStatut === 'dette') {
-            $query->where('montant_restant', '>', 0)->where('statut', '!=', 'annule');
+            $query->where('montant_restant', '>', 0)->where('statut', 'recu');
         } elseif ($paiementStatut === 'solde') {
             $query->where('montant_restant', '<=', 0)->where('statut', '!=', 'annule');
         } elseif ($paiementStatut === 'en_retard') {
             $query->where('montant_restant', '>', 0)
-                ->where('statut', '!=', 'annule')
+                ->where('statut', 'recu')
                 ->whereNotNull('date_echeance')
                 ->where('date_echeance', '<', $todayStr);
         }
 
+        // Ne jamais masquer les dettes 401 antérieures lorsque l'on filtre par paiement_statut=dette|en_retard
+        $strictPeriod = $request->boolean('strict_period', false);
+        if (!in_array($paiementStatut, ['dette', 'en_retard'], true) || $strictPeriod) {
+            $anneeFiltre = $this->applyPeriodFilter($query, $request, 'date_commande');
+        } else {
+            $anneeFiltre = trim((string) $request->input('annee', 'tous')) ?: 'tous';
+        }
+
         $achats = $query->orderByDesc('date_commande')->orderByDesc('id')->get();
 
-        // Stats globales de la boutique active (non filtrées par paiementStatut/statut)
+        // Toutes les dettes 401 ouvertes (toutes années confondues) en ordre FIFO
+        $dettesOuvertes = CommandeAchat::with(self::ACHAT_RELATIONS)
+            ->where('boutique_id', $boutiqueId)
+            ->where('statut', 'recu')
+            ->where('montant_restant', '>', 0)
+            ->get()
+            ->sortBy(function ($a) {
+                $echeance = $a->date_echeance ? Carbon::parse($a->date_echeance)->format('Y-m-d') : ($a->date_commande ? Carbon::parse($a->date_commande)->format('Y-m-d') : '9999-12-31');
+                $cmd = $a->date_commande ? Carbon::parse($a->date_commande)->format('Y-m-d') : '9999-12-31';
+                return $echeance . '|' . $cmd . '|' . str_pad((string) $a->id, 10, '0', STR_PAD_LEFT);
+            })
+            ->values();
+
+        // Stats globales & période de la boutique active
         $allBoutiqueAchats = CommandeAchat::where('boutique_id', $boutiqueId)
             ->where('statut', '!=', 'annule')
             ->get();
+        $open401 = $allBoutiqueAchats->filter(fn ($a) => $a->statut === 'recu' && (float) $a->montant_restant > 0.005);
         $today = Carbon::today();
+        $achatsRecusPeriode = $achats->where('statut', 'recu');
+        $detteGlobale401 = round((float) $open401->sum('montant_restant'), 2);
 
         $stats = [
-            'total_achats' => round((float) $allBoutiqueAchats->sum('montant_total'), 2),
-            'total_frais_approche' => round((float) $allBoutiqueAchats->sum(function ($a) {
+            'total_achats' => round((float) $achatsRecusPeriode->sum('montant_total'), 2),
+            'total_achats_periode' => round((float) $achatsRecusPeriode->sum('montant_total'), 2),
+            'total_frais_approche' => round((float) $achatsRecusPeriode->sum(function ($a) {
                 return (float) $a->frais_transport + (float) $a->frais_douane + (float) $a->frais_manutention;
             }), 2),
-            'total_dettes_401' => round((float) $allBoutiqueAchats->sum('montant_restant'), 2),
+            'dette_globale_401' => $detteGlobale401,
+            'total_dettes_401' => $detteGlobale401,
+            'factures_impayees_globales' => $open401->count(),
             'commandes_en_attente' => $allBoutiqueAchats->where('statut', 'en_commande')->count(),
-            'dettes_en_retard' => round((float) $allBoutiqueAchats->filter(function ($a) use ($today) {
-                return (float) $a->montant_restant > 0
-                    && $a->date_echeance
-                    && Carbon::parse($a->date_echeance)->lt($today);
+            'dettes_en_retard' => round((float) $open401->filter(function ($a) use ($today) {
+                return $a->date_echeance && Carbon::parse($a->date_echeance)->lt($today);
             })->sum('montant_restant'), 2),
         ];
 
         return response()->json([
             'achats' => $achats,
+            'dettes_ouvertes' => $dettesOuvertes,
             'stats' => $stats,
+            'available_years' => $availableYears,
+            'annee_active' => $anneeActive,
+            'annee_filtre' => $anneeFiltre,
         ], 200);
     }
 
@@ -918,6 +1047,200 @@ class FournisseurController extends Controller
             'paiement' => $paiement->load('user'),
             'achat' => $achat->fresh(self::ACHAT_RELATIONS),
         ], 201);
+    }
+
+    /**
+     * Règlement global ou intégral (100%) de toutes les dettes 401 ouvertes d'un fournisseur (ventilation FIFO).
+     * Vérifie uniquement le verrouillage comptable sur la date du NOUVEAU règlement, jamais sur la date d'origine.
+     */
+    public function payerDettesFournisseur(Request $request, $id)
+    {
+        /** @var \App\Models\User|null $user */
+        $user = Auth::user();
+        if (!$this->canViewOrPayAchats($user)) {
+            return response()->json([
+                'error' => "Accès refusé. Le règlement des dettes fournisseurs n'est pas accessible à votre rôle."
+            ], 403);
+        }
+
+        $boutiqueId = $this->getBoutiqueId();
+        if (!$boutiqueId) {
+            return response()->json(['message' => 'Boutique non identifiée'], 400);
+        }
+
+        $validated = $request->validate([
+            'payer_integralite' => 'nullable|boolean',
+            'montant' => 'nullable|numeric|min:1',
+            'moyen_paiement' => 'required|string|max:40',
+            'reference_paiement' => 'nullable|string|max:120',
+            'date_paiement' => 'nullable|date',
+            'note' => 'nullable|string|max:255',
+            'scope_group' => 'nullable|boolean',
+        ]);
+
+        $payerIntegralite = $request->boolean('payer_integralite', false);
+        if (!$payerIntegralite && empty($validated['montant'])) {
+            return response()->json([
+                'message' => "Veuillez saisir un montant à régler ou cocher « Tout solder (100%) »."
+            ], 422);
+        }
+
+        $datePaiement = !empty($validated['date_paiement'])
+            ? Carbon::parse($validated['date_paiement'])->format('Y-m-d')
+            : now()->format('Y-m-d');
+        $scopeGroup = $request->boolean('scope_group', false);
+
+        $groupIds = $this->getGroupBoutiqueIds($boutiqueId);
+        $fournisseur = Fournisseur::withTrashed()
+            ->where(function ($q) use ($groupIds) {
+                $q->whereIn('boutique_id', $groupIds)
+                    ->orWhereNull('boutique_id');
+            })
+            ->findOrFail($id);
+
+        $comptaService = app(ComptaService::class);
+        try {
+            $comptaService->assertDateNonVerrouillee((int) $boutiqueId, $datePaiement);
+        } catch (\Exception $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        $result = DB::transaction(function () use ($fournisseur, $boutiqueId, $groupIds, $scopeGroup, $user, $validated, $payerIntegralite, $datePaiement, $comptaService) {
+            $query = CommandeAchat::with('fournisseur')
+                ->where('fournisseur_id', $fournisseur->id)
+                ->where('statut', 'recu')
+                ->where('montant_restant', '>', 0);
+
+            if ($scopeGroup) {
+                $query->whereIn('boutique_id', $groupIds);
+            } else {
+                $query->where('boutique_id', $boutiqueId);
+            }
+
+            $achatsOuverts = $query->lockForUpdate()->get()
+                ->sortBy(function ($a) {
+                    $echeance = $a->date_echeance ? Carbon::parse($a->date_echeance)->format('Y-m-d') : ($a->date_commande ? Carbon::parse($a->date_commande)->format('Y-m-d') : '9999-12-31');
+                    $cmd = $a->date_commande ? Carbon::parse($a->date_commande)->format('Y-m-d') : '9999-12-31';
+                    return $echeance . '|' . $cmd . '|' . str_pad((string) $a->id, 10, '0', STR_PAD_LEFT);
+                })
+                ->values();
+
+            if ($achatsOuverts->isEmpty()) {
+                throw ValidationException::withMessages([
+                    'dettes' => ["Ce fournisseur n'a aucune dette 401 réceptionnée en attente de règlement."],
+                ]);
+            }
+
+            // Vérifier la date de règlement uniquement sur les établissements concernés
+            $touchedBoutiques = $achatsOuverts->pluck('boutique_id')->unique()->values()->all();
+            foreach ($touchedBoutiques as $tid) {
+                try {
+                    $comptaService->assertDateNonVerrouillee((int) $tid, $datePaiement);
+                } catch (\Exception $e) {
+                    throw ValidationException::withMessages(['date_paiement' => [$e->getMessage()]]);
+                }
+            }
+
+            $totalDu = round((float) $achatsOuverts->sum('montant_restant'), 2);
+            $montantCible = $payerIntegralite
+                ? $totalDu
+                : min(round((float) $validated['montant'], 2), $totalDu);
+
+            if ($montantCible <= 0) {
+                throw ValidationException::withMessages([
+                    'montant' => ['Le montant à régler doit être supérieur à zéro.'],
+                ]);
+            }
+
+            $restantAVentiler = $montantCible;
+            $paiementsCrees = [];
+            $repartitions = [];
+            $facturesSoldeesCount = 0;
+            $facturesPartiellesCount = 0;
+
+            $noteBase = trim((string) ($validated['note'] ?? ''));
+            $defaultLabel = $payerIntegralite
+                ? 'Solde intégral global 401 (FIFO)'
+                : 'Règlement global groupé 401 (FIFO)';
+
+            foreach ($achatsOuverts as $achat) {
+                if ($restantAVentiler <= 0.005) {
+                    break;
+                }
+
+                $duFacture = round((float) $achat->montant_restant, 2);
+                if ($duFacture <= 0.005) {
+                    continue;
+                }
+
+                $aPayer = min($restantAVentiler, $duFacture);
+                $aPayer = round($aPayer, 2);
+                $nouveauPaye = round((float) $achat->montant_paye + $aPayer, 2);
+                $nouveauRestant = max(0, round((float) $achat->montant_total - $nouveauPaye, 2));
+                if ($nouveauRestant <= 0.01) {
+                    $nouveauRestant = 0;
+                    $nouveauPaye = round((float) $achat->montant_total, 2);
+                    $facturesSoldeesCount++;
+                } else {
+                    $facturesPartiellesCount++;
+                }
+
+                $paiement = PaiementFournisseur::create([
+                    'commande_achat_id' => $achat->id,
+                    'fournisseur_id' => $fournisseur->id,
+                    'boutique_id' => $achat->boutique_id,
+                    'user_id' => $user?->id,
+                    'montant' => $aPayer,
+                    'moyen_paiement' => $validated['moyen_paiement'],
+                    'reference_paiement' => $validated['reference_paiement'] ?? null,
+                    'date_paiement' => $datePaiement,
+                    'note' => $noteBase !== '' ? "{$defaultLabel} — {$noteBase}" : $defaultLabel,
+                ]);
+
+                $achat->update([
+                    'montant_paye' => $nouveauPaye,
+                    'montant_restant' => $nouveauRestant,
+                ]);
+
+                // Écriture SYSCOHADA équilibrée : Débit 401 / Crédit 571 ou 521
+                $comptaService->enregistrerPaiementFournisseur($paiement, $achat);
+
+                $paiementsCrees[] = $paiement->load('user');
+                $repartitions[] = [
+                    'commande_achat_id' => $achat->id,
+                    'reference' => $achat->reference,
+                    'date_commande' => $achat->date_commande ? Carbon::parse($achat->date_commande)->format('Y-m-d') : null,
+                    'montant_regle' => $aPayer,
+                    'nouveau_restant' => $nouveauRestant,
+                    'soldee' => $nouveauRestant <= 0.01,
+                ];
+
+                $restantAVentiler = round($restantAVentiler - $aPayer, 2);
+            }
+
+            foreach ($touchedBoutiques as $tid) {
+                BoutiqueCacheService::bump((int) $tid, ['dashboard', 'fournisseurs']);
+            }
+
+            $soldeRestantGlobal = max(0, round($totalDu - ($montantCible - $restantAVentiler), 2));
+
+            return [
+                'fournisseur_id' => $fournisseur->id,
+                'fournisseur_nom' => $fournisseur->entreprise ?: $fournisseur->nom,
+                'montant_total_regle' => round($montantCible - $restantAVentiler, 2),
+                'factures_soldees_count' => $facturesSoldeesCount,
+                'factures_partielles_count' => $facturesPartiellesCount,
+                'solde_restant_global' => $soldeRestantGlobal,
+                'paiements' => $paiementsCrees,
+                'repartitions' => $repartitions,
+            ];
+        });
+
+        $msg = $result['solde_restant_global'] <= 0.01
+            ? "Toutes les dettes 401 de {$result['fournisseur_nom']} sont intégralement soldées ({$result['factures_soldees_count']} facture(s))."
+            : "Règlement global FIFO enregistré : " . number_format($result['montant_total_regle'], 0, ',', ' ') . " F répartis ({$result['factures_soldees_count']} soldée(s), {$result['factures_partielles_count']} partielle(s)).";
+
+        return response()->json(array_merge(['message' => $msg], $result), 200);
     }
 
     /**

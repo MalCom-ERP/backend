@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Annee;
 use App\Models\Boutique;
 use App\Models\CommandeAchat;
 use App\Models\ComptaAuditLog;
@@ -161,7 +162,7 @@ class ComptaProService
 
     public function ensureExerciceActif(int $boutiqueId, ?int $annee = null): ExerciceComptable
     {
-        $yr = $annee ?: (int) date('Y');
+        $yr = $annee ?: Annee::resolveActiveYear($boutiqueId);
         return ExerciceComptable::firstOrCreate(
             ['boutique_id' => $boutiqueId, 'code' => (string) $yr],
             [
@@ -307,9 +308,10 @@ class ComptaProService
             $ex->resultat_cloture = $resultat;
             $ex->save();
 
-            // 2. Créer l'exercice N+1 et passer le journal d'À-Nouveaux (AN)
+            // 2. Créer l'exercice N+1, l'activer sur tout le groupe et passer le journal d'À-Nouveaux (AN)
             $nextYear = ((int) substr($ex->code, 0, 4)) + 1;
             $nextEx = $this->ensureExerciceActif($boutiqueId, $nextYear);
+            Annee::activateForGroup($boutiqueId, $nextYear);
             $ecritureAn = null;
 
             if (!empty($lignesAn)) {

@@ -107,6 +107,7 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
         // Years (Annees)
         Route::get('anneeVente', [AnneeController::class, 'index']);
         Route::post('anneeVente', [AnneeController::class, 'store']);
+        Route::patch('anneeVente/{id}/activate', [AnneeController::class, 'activate']);
         Route::patch('anneeVente/{id}/toggle-status', [AnneeController::class, 'toggleStatus']);
         Route::delete('anneeVente/{id}', [AnneeController::class, 'destroy']);
 
@@ -192,6 +193,7 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
         Route::put('fournisseurs/achats/{id}/paiements/{paiementId}', [App\Http\Controllers\FournisseurController::class, 'modifierPaiement'])->whereNumber(['id', 'paiementId'])->middleware('role:admin,comptable');
         Route::delete('fournisseurs/achats/{id}/paiements/{paiementId}', [App\Http\Controllers\FournisseurController::class, 'supprimerPaiement'])->whereNumber(['id', 'paiementId'])->middleware('role:admin,comptable');
         Route::get('fournisseurs/{id}/historique', [App\Http\Controllers\FournisseurController::class, 'historique'])->whereNumber('id')->middleware('role:admin,comptable');
+        Route::post('fournisseurs/{id}/payer-dettes', [App\Http\Controllers\FournisseurController::class, 'payerDettesFournisseur'])->whereNumber('id')->middleware('role:admin,comptable');
         Route::put('fournisseurs/{id}', [App\Http\Controllers\FournisseurController::class, 'update'])->whereNumber('id');
         Route::delete('fournisseurs/{id}', [App\Http\Controllers\FournisseurController::class, 'destroy'])->whereNumber('id');
 
