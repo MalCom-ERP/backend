@@ -495,9 +495,6 @@ class VenteController extends Controller
 
             DB::commit();
             BoutiqueCacheService::bump($boutique_id, ['ventes', 'produits', 'dashboard', 'clients']);
-            if ($enlevementAutreDepot && $entrepotEnlevementId) {
-                BoutiqueCacheService::bump($entrepotEnlevementId, ['produits', 'dashboard']);
-            }
             return response()->json(["message" => "Vente Annulée avec succès"], 200);
         } catch (\Exception $e) {
             DB::rollBack();
@@ -735,10 +732,8 @@ class VenteController extends Controller
 
         $boutique_id = $this->getBoutiqueId();
 
-        // 1. All created years for this boutique from Annees table
-        $anneesBoutique = \App\Models\Annee::where(function ($q) use ($boutique_id) {
-            $q->whereNull('boutique_id')->orWhere('boutique_id', $boutique_id);
-        })->orderBy('annee', 'desc')->get();
+        // 1. All synced years for this boutique from Annees table (multi-exercices)
+        $anneesBoutique = \App\Models\Annee::syncAndList($boutique_id ? (int) $boutique_id : null);
 
         // 2. Any additional years with recorded sales
         $yearCol = $this->getYearRawExpr('date_vente');
@@ -752,7 +747,7 @@ class VenteController extends Controller
         // Combined distinct years
         $allYears = $anneesBoutique->pluck('annee')->merge($anneesVentes->keys())->unique()->sortDesc()->values();
         if ($allYears->isEmpty()) {
-            $allYears = collect([now()->year]);
+            $allYears = collect([\App\Models\Annee::resolveActiveYear($boutique_id ? (int) $boutique_id : null)]);
         }
 
         $parAnnee = [];
@@ -1051,9 +1046,7 @@ class VenteController extends Controller
         }
 
         // Years list
-        $anneesBoutique = \App\Models\Annee::where(function ($q) use ($boutique_id) {
-            $q->whereNull('boutique_id')->orWhere('boutique_id', $boutique_id);
-        })->orderBy('annee', 'desc')->get();
+        $anneesBoutique = \App\Models\Annee::syncAndList($boutique_id ? (int) $boutique_id : null);
 
         $yearCol = $this->getYearRawExpr('date_vente');
         $anneesVentes = Vente::where('boutique_id', $boutique_id)
@@ -1065,7 +1058,7 @@ class VenteController extends Controller
 
         $allYears = $anneesBoutique->pluck('annee')->merge($anneesVentes->keys())->unique()->sortDesc()->values();
         if ($allYears->isEmpty()) {
-            $allYears = collect([now()->year]);
+            $allYears = collect([\App\Models\Annee::resolveActiveYear($boutique_id ? (int) $boutique_id : null)]);
         }
 
         $parAnnee = [];
@@ -1270,7 +1263,7 @@ class VenteController extends Controller
             'categorie_count' => $categorieCount,
             'total_stock' => $totalStock,
             'ventes_jour' => $ventesJour,
-            'annee_active' => now()->year
+            'annee_active' => \App\Models\Annee::resolveActiveYear($boutique_id ? (int) $boutique_id : null)
         ], 200);
     }
 
