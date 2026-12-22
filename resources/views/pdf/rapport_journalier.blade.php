@@ -75,7 +75,7 @@
                         </td>
                         <td style="font-size: 7pt; color: #334155;">
                             @foreach ($v->detailVentes as $dv)
-                                <div>• {{ $dv->produit?->nom ?? 'Article' }} (x{{ $dv->quantite }})</div>
+                                <div>• {{ $dv->designation ?: ($dv->produit?->nom ?? 'Article') }} (x{{ $dv->quantite }})</div>
                             @endforeach
                         </td>
                         <td style="text-align: center; font-weight: bold; color: #0f172a;">{{ $v->detailVentes->sum('quantite') }}</td>
@@ -101,7 +101,7 @@
                         </td>
                         <td style="font-size: 7pt; color: #334155;">
                             @foreach ($vc->detailVentes as $dvc)
-                                <div>• {{ $dvc->produit?->nom ?? 'Article' }} (x{{ $dvc->quantite }})</div>
+                                <div>• {{ $dvc->designation ?: ($dvc->produit?->nom ?? 'Article') }} (x{{ $dvc->quantite }})</div>
                             @endforeach
                         </td>
                         <td style="text-align: center; font-weight: bold; color: #0f172a;">{{ $vc->detailVentes->sum('quantite') }}</td>

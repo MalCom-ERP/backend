@@ -161,7 +161,9 @@ class CreditController extends Controller
                         'quantite' => $dv->quantite,
                         'produit' => $dv->produit,
                         'user' => $vente->user,
-                        'description' => 'Sortie stock vente initiale #' . $vente->id,
+                        'description' => $dv->produit_id
+                            ? 'Sortie stock vente initiale #' . $vente->id
+                            : 'Article à la volée : ' . ($dv->designation ?: 'Hors-stock') . ' (Vente #' . $vente->id . ')',
                     ];
                 }
                 return response()->json($virtualMovements, 200);

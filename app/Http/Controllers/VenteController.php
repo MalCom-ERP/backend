@@ -321,35 +321,40 @@ class VenteController extends Controller
             return response()->json(['message' => 'Cette vente est déjà annulée'], 400);
         }
 
-        foreach ($vente->detailVentes as $detail) {
-            $stock = Stock::where('produit_id', $detail->produit_id)
-                ->where('boutique_id', $boutique_id)
-                ->first();
-            if ($stock) {
-                $stock->quantite += $detail->quantite;
-                $stock->save();
+        if (!$vente->is_volee) {
+            foreach ($vente->detailVentes as $detail) {
+                if (!$detail->produit_id) {
+                    continue;
+                }
+                $stock = Stock::where('produit_id', $detail->produit_id)
+                    ->where('boutique_id', $boutique_id)
+                    ->first();
+                if ($stock) {
+                    $stock->quantite += $detail->quantite;
+                    $stock->save();
+                }
+
+                $histPrixAchat = Inventaire::where('vente_id', $vente->id)
+                    ->where('produit_id', $detail->produit_id)
+                    ->where('type', 'retrait')
+                    ->value('prix_achat');
+                $prixAchatHistorique = $histPrixAchat !== null ? (float)$histPrixAchat : ($stock ? (float)$stock->prix_achat : 0);
+
+                Inventaire::create([
+                    'produit_id' => $detail->produit_id,
+                    'boutique_id' => $boutique_id,
+                    'user_id' => Auth::id(),
+                    'vente_id' => $vente->id,
+                    'quantite' => $detail->quantite,
+                    'type' => 'ajout',
+                    'prix_achat' => $prixAchatHistorique,
+                    'prix_vente' => $detail->prix_unitaire,
+                    'remise' => 0, // Reset remise on total cancellation
+                    'surplus' => $detail->surplus ?? 0,
+                    'description' => 'Annulation de Vente #' . $vente->id,
+                    'date' => now()->format('Y-m-d')
+                ]);
             }
-
-            $histPrixAchat = Inventaire::where('vente_id', $vente->id)
-                ->where('produit_id', $detail->produit_id)
-                ->where('type', 'retrait')
-                ->value('prix_achat');
-            $prixAchatHistorique = $histPrixAchat !== null ? (float)$histPrixAchat : ($stock ? (float)$stock->prix_achat : 0);
-
-            Inventaire::create([
-                'produit_id' => $detail->produit_id,
-                'boutique_id' => $boutique_id,
-                'user_id' => Auth::id(),
-                'vente_id' => $vente->id,
-                'quantite' => $detail->quantite,
-                'type' => 'ajout',
-                'prix_achat' => $prixAchatHistorique,
-                'prix_vente' => $detail->prix_unitaire,
-                'remise' => 0, // Reset remise on total cancellation
-                'surplus' => $detail->surplus ?? 0,
-                'description' => 'Annulation de Vente #' . $vente->id,
-                'date' => now()->format('Y-m-d')
-            ]);
         }
 
         // SYSCOHADA : Contre-passation de la vente annulée AVANT remise à zéro des montants
@@ -402,64 +407,69 @@ class VenteController extends Controller
             $originalRemise = (float)$vente->remise;
             $sumLineRemises = 0;
 
-            foreach ($vente->detailVentes as $detail) {
-                $stock = Stock::where('produit_id', $detail->produit_id)
-                    ->where('boutique_id', $boutique_id)
-                    ->first();
+            if (!$vente->is_volee) {
+                foreach ($vente->detailVentes as $detail) {
+                    if (!$detail->produit_id) {
+                        continue;
+                    }
+                    $stock = Stock::where('produit_id', $detail->produit_id)
+                        ->where('boutique_id', $boutique_id)
+                        ->first();
 
-                $facteurAnnul = max(0.001, (float) ($detail->quantite_conditionnement ?: 1));
-                $qteStockRestauree = round((float) $detail->quantite * $facteurAnnul, 3);
+                    $facteurAnnul = max(0.001, (float) ($detail->quantite_conditionnement ?: 1));
+                    $qteStockRestauree = round((float) $detail->quantite * $facteurAnnul, 3);
 
-                if ($stock) {
-                    $stock->quantite = round((float) $stock->quantite + $qteStockRestauree, 3);
-                    $stock->save();
+                    if ($stock) {
+                        $stock->quantite = round((float) $stock->quantite + $qteStockRestauree, 3);
+                        $stock->save();
+                    }
+
+                    $histPrixAchat = Inventaire::where('vente_id', $vente->id)
+                        ->where('produit_id', $detail->produit_id)
+                        ->where('type', 'retrait')
+                        ->value('prix_achat');
+                    $prixAchatHistorique = $histPrixAchat !== null ? (float)$histPrixAchat : ($stock ? (float)$stock->prix_achat : 0);
+
+                    $produit = Produit::find($detail->produit_id);
+                    $lineRemise = (float)($detail->remise ?? 0);
+                    $sumLineRemises += $lineRemise;
+
+                    Inventaire::create([
+                        'produit_id' => $detail->produit_id,
+                        'boutique_id' => $boutique_id,
+                        'user_id' => $user->id,
+                        'vente_id' => $vente->id,
+                        'quantite' => $qteStockRestauree,
+                        'type' => 'ajout',
+                        'prix_achat' => $prixAchatHistorique,
+                        'prix_vente' => $facteurAnnul > 0 && $facteurAnnul != 1.0
+                            ? round((float) $detail->prix_unitaire / $facteurAnnul, 2)
+                            : $detail->prix_unitaire,
+                        'remise' => $lineRemise, // FIXED: Correct line reduction
+                        'surplus' => $detail->surplus ?? 0,
+                        'description' => 'Annulation de Vente #' . $vente->id . ' (' . ($produit ? $produit->nom : 'Produit inconnu') . ')',
+                        'date' => now()->format('Y-m-d')
+                    ]);
                 }
 
-                $histPrixAchat = Inventaire::where('vente_id', $vente->id)
-                    ->where('produit_id', $detail->produit_id)
-                    ->where('type', 'retrait')
-                    ->value('prix_achat');
-                $prixAchatHistorique = $histPrixAchat !== null ? (float)$histPrixAchat : ($stock ? (float)$stock->prix_achat : 0);
-
-                $produit = Produit::find($detail->produit_id);
-                $lineRemise = (float)($detail->remise ?? 0);
-                $sumLineRemises += $lineRemise;
-
-                Inventaire::create([
-                    'produit_id' => $detail->produit_id,
-                    'boutique_id' => $boutique_id,
-                    'user_id' => $user->id,
-                    'vente_id' => $vente->id,
-                    'quantite' => $qteStockRestauree,
-                    'type' => 'ajout',
-                    'prix_achat' => $prixAchatHistorique,
-                    'prix_vente' => $facteurAnnul > 0 && $facteurAnnul != 1.0
-                        ? round((float) $detail->prix_unitaire / $facteurAnnul, 2)
-                        : $detail->prix_unitaire,
-                    'remise' => $lineRemise, // FIXED: Correct line reduction
-                    'surplus' => $detail->surplus ?? 0,
-                    'description' => 'Annulation de Vente #' . $vente->id . ' (' . ($produit ? $produit->nom : 'Produit inconnu') . ')',
-                    'date' => now()->format('Y-m-d')
-                ]);
-            }
-
-            // Global discount cancellation
-            $extraReduction = $originalRemise - $sumLineRemises;
-            if ($extraReduction != 0) {
-                Inventaire::create([
-                    'produit_id' => null,
-                    'boutique_id' => $boutique_id,
-                    'user_id' => $user->id,
-                    'vente_id' => $vente->id,
-                    'quantite' => 0,
-                    'type' => 'ajout',
-                    'prix_achat' => 0,
-                    'prix_vente' => 0,
-                    'remise' => $extraReduction,
-                    'surplus' => 0,
-                    'description' => 'Annulation Remise Globale (Vente #' . $vente->id . ')',
-                    'date' => now()->format('Y-m-d')
-                ]);
+                // Global discount cancellation
+                $extraReduction = $originalRemise - $sumLineRemises;
+                if ($extraReduction != 0) {
+                    Inventaire::create([
+                        'produit_id' => null,
+                        'boutique_id' => $boutique_id,
+                        'user_id' => $user->id,
+                        'vente_id' => $vente->id,
+                        'quantite' => 0,
+                        'type' => 'ajout',
+                        'prix_achat' => 0,
+                        'prix_vente' => 0,
+                        'remise' => $extraReduction,
+                        'surplus' => 0,
+                        'description' => 'Annulation Remise Globale (Vente #' . $vente->id . ')',
+                        'date' => now()->format('Y-m-d')
+                    ]);
+                }
             }
 
             // SYSCOHADA : Contre-passation de la vente annulée AVANT remise à zéro des montants
@@ -531,7 +541,8 @@ class VenteController extends Controller
             'user',
             'client',
             'bonEnlevement.entrepot',
-        ])->where('boutique_id', $boutiqueId);
+        ])->where('boutique_id', $boutiqueId)
+          ->where('is_volee', false);
 
         if ($statusFilter === 'payee' || $statusFilter === 'validee') {
             $query->whereIn('statut', ['payee', 'validee']);
@@ -696,15 +707,334 @@ class VenteController extends Controller
         ];
     }
 
-    public function getProformas()
+    public function getProformas(Request $request)
     {
         $boutique_id = $this->getBoutiqueId();
-        $proformas = Vente::with(['client', 'user', 'detailVentes.produit'])
+        $scope = strtolower(trim((string) $request->query('scope', '')));
+
+        $query = Vente::with(['client', 'user', 'detailVentes.produit'])
             ->where('boutique_id', $boutique_id)
-            ->where('statut', 'proforma')
-            ->orderBy('created_at', 'desc')
-            ->get();
+            ->where('statut', 'proforma');
+
+        if ($scope === 'volee') {
+            $query->where('is_volee', true);
+        } elseif ($scope === 'stock') {
+            $query->where('is_volee', false);
+        }
+
+        $proformas = $query->orderBy('created_at', 'desc')->get();
         return response()->json($proformas);
+    }
+
+    /**
+     * Liste filtrée et synthèse des ventes à la volée (produits hors-stock).
+     * Les coûts d'achat et bénéfices sont strictement réservés aux administrateurs.
+     */
+    public function indexVolee(Request $request)
+    {
+        $boutique_id = (int) $this->getBoutiqueId();
+        if (!$boutique_id) {
+            return response()->json(['message' => 'Boutique non identifiée.'], 400);
+        }
+
+        /** @var \App\Models\User|null $authUser */
+        $authUser = Auth::user();
+        $canSeeProfit = $authUser ? $authUser->isAdminRole() : false;
+
+        $statusFilter = strtolower(trim((string) ($request->input('status') ?: $request->input('statut', ''))));
+        $startDate = trim((string) $request->input('start_date', ''));
+        $endDate = trim((string) $request->input('end_date', ''));
+        $annee = trim((string) $request->input('annee', ''));
+        $search = trim((string) $request->input('search', ''));
+
+        $query = Vente::with(['detailVentes', 'user', 'client'])
+            ->where('boutique_id', $boutique_id)
+            ->where('is_volee', true);
+
+        if ($statusFilter === 'payee' || $statusFilter === 'validee') {
+            $query->whereIn('statut', ['payee', 'validee']);
+        } elseif ($statusFilter === 'credit') {
+            $query->where('statut', 'credit');
+        } elseif ($statusFilter === 'proforma') {
+            $query->where('statut', 'proforma');
+        } elseif ($statusFilter === 'annulee') {
+            $query->where('statut', 'annulee');
+        } elseif ($statusFilter === 'all') {
+            // tous statuts
+        } else {
+            $query->whereIn('statut', ['validee', 'payee', 'credit', 'annulee']);
+        }
+
+        if ($startDate !== '' && preg_match('/^\d{4}-\d{2}-\d{2}/', $startDate)) {
+            $query->whereDate('date_vente', '>=', substr($startDate, 0, 10));
+        }
+
+        if ($endDate !== '' && preg_match('/^\d{4}-\d{2}-\d{2}/', $endDate)) {
+            $query->whereDate('date_vente', '<=', substr($endDate, 0, 10));
+        }
+
+        if ($annee !== '' && ctype_digit($annee)) {
+            $query->whereYear('date_vente', (int) $annee);
+        }
+
+        if ($search !== '') {
+            $cleanId = ltrim($search, '#0');
+            $query->where(function ($q) use ($search, $cleanId) {
+                $q->where('id', 'like', "%{$search}%")
+                    ->orWhereHas('client', fn ($c) => $c->where('nom', 'like', "%{$search}%")->orWhere('telephone', 'like', "%{$search}%"))
+                    ->orWhereHas('user', fn ($u) => $u->where('name', 'like', "%{$search}%"))
+                    ->orWhereHas('detailVentes', function ($d) use ($search) {
+                        $d->where('designation', 'like', "%{$search}%")
+                            ->orWhere('reference_libre', 'like', "%{$search}%");
+                    });
+                if ($cleanId !== '' && ctype_digit($cleanId)) {
+                    $q->orWhere('id', (int) $cleanId);
+                }
+            });
+        }
+
+        $ventes = $query->orderBy('created_at', 'DESC')->get();
+
+        $nombreVentes = 0;
+        $ventesComptant = 0;
+        $ventesCredit = 0;
+        $articlesVendus = 0.0;
+        $montantFacture = 0.0;
+        $montantAcquis = 0.0;
+        $coutAchatTotal = 0.0;
+        $beneficeNetTotal = 0.0;
+
+        foreach ($ventes as $vente) {
+            $articles = 0.0;
+            $coutVente = 0.0;
+
+            foreach ($vente->detailVentes as $d) {
+                $qte = (float) $d->quantite;
+                $articles += $qte;
+
+                if ($canSeeProfit) {
+                    $pa = max(0, (float) ($d->prix_achat_unitaire ?? 0));
+                    $coutLigne = round($qte * $pa, 2);
+                    $d->setAttribute('cout_achat_ligne', $coutLigne);
+                    $d->setAttribute('benefice_ligne', round((float) $d->montant_paye - $coutLigne, 2));
+                    $coutVente += $coutLigne;
+                } else {
+                    $d->makeHidden('prix_achat_unitaire');
+                }
+            }
+
+            $total = (float) $vente->montant_total;
+            $estCredit = $vente->type_paiement === 'credit' || $vente->statut === 'credit';
+            $estAnnulee = $vente->statut === 'annulee';
+            $estProforma = $vente->statut === 'proforma';
+            $montantAcquisVente = ($estAnnulee || $estProforma)
+                ? 0.0
+                : ($estCredit ? max(0, round($total - max(0, (float) ($vente->montant_restant ?? 0)), 2)) : round($total, 2));
+
+            $vente->setAttribute('articles_vendus_qte', round($articles, 3));
+            $vente->setAttribute('montant_acquis', $montantAcquisVente);
+
+            if ($canSeeProfit) {
+                $benefVente = ($estAnnulee || $estProforma) ? 0.0 : round($total - $coutVente, 2);
+                $vente->setAttribute('cout_achat_total', ($estAnnulee || $estProforma) ? 0.0 : round($coutVente, 2));
+                $vente->setAttribute('benefice_net', $benefVente);
+            }
+
+            if (!$estAnnulee && !$estProforma) {
+                $nombreVentes++;
+                if ($estCredit) {
+                    $ventesCredit++;
+                } else {
+                    $ventesComptant++;
+                }
+                $articlesVendus += $articles;
+                $montantFacture += $total;
+                $montantAcquis += $montantAcquisVente;
+                if ($canSeeProfit) {
+                    $coutAchatTotal += $coutVente;
+                    $beneficeNetTotal += round($total - $coutVente, 2);
+                }
+            }
+        }
+
+        return response()->json([
+            'data' => $ventes,
+            'summary' => [
+                'nombre_ventes' => $nombreVentes,
+                'ventes_comptant' => $ventesComptant,
+                'ventes_credit' => $ventesCredit,
+                'articles_vendus' => round($articlesVendus, 3),
+                'montant_facture' => round($montantFacture, 2),
+                'montant_acquis' => round($montantAcquis, 2),
+                'reste_credit' => max(0, round($montantFacture - $montantAcquis, 2)),
+                'cout_achat' => $canSeeProfit ? round($coutAchatTotal, 2) : null,
+                'benefice_net' => $canSeeProfit ? round($beneficeNetTotal, 2) : null,
+                'taux_marge' => ($canSeeProfit && $montantFacture > 0)
+                    ? round(($beneficeNetTotal / $montantFacture) * 100, 1)
+                    : ($canSeeProfit ? 0.0 : null),
+            ],
+        ], 200);
+    }
+
+    /**
+     * Enregistre une vente à la volée (ou un pro-forma à la volée) pour des produits hors-stock.
+     * Aucune création de produit ni mouvement de stock ; comptabilité SYSCOHADA complète (7019 / 411 / 571 / 6019).
+     */
+    public function storeVolee(Request $request)
+    {
+        $request->validate([
+            'produits' => 'required|array|min:1',
+            'produits.*.designation' => 'required|string|max:255',
+            'produits.*.reference_libre' => 'nullable|string|max:100',
+            'produits.*.unite_vente' => 'nullable|string|max:50',
+            'produits.*.quantite' => 'required|numeric|gt:0',
+            'produits.*.prix_achat' => 'nullable|numeric|min:0',
+            'produits.*.prix_vendu' => 'required|numeric|min:0',
+            'produits.*.remise_unitaire' => 'nullable|numeric|min:0',
+            'date' => 'nullable|date',
+            'remise' => 'nullable|numeric|min:0',
+            'client_id' => 'nullable|integer|exists:clients,id',
+            'client_nom' => 'nullable|string|max:191',
+            'client_numero' => 'nullable|string|max:50',
+            'adresse' => 'nullable|string|max:191',
+            'is_proforma' => 'nullable|boolean',
+            'deduire_cout_caisse' => 'nullable|boolean',
+            'cout_moyen' => 'nullable|string|max:50',
+        ]);
+
+        $user = Auth::user();
+        $boutique_id = (int) $this->getBoutiqueId();
+        if (!$boutique_id) {
+            return response()->json(['message' => 'Boutique non identifiée.'], 400);
+        }
+
+        $isProforma = $request->boolean('is_proforma', false);
+
+        DB::beginTransaction();
+        try {
+            $client_id = $this->resolveOrCreateClient($request->all(), $boutique_id);
+
+            $totalBrut = 0.0;
+            $sumLineRemises = 0.0;
+            $lignesNormalisees = [];
+
+            foreach ($request->input('produits', []) as $item) {
+                $qte = round((float) $item['quantite'], 3);
+                $prixVendu = round((float) $item['prix_vendu'], 2);
+                $prixAchat = round(max(0, (float) ($item['prix_achat'] ?? 0)), 2);
+                $remiseU = round(max(0, (float) ($item['remise_unitaire'] ?? 0)), 2);
+                $montantLigne = round($prixVendu * $qte, 2);
+                $remiseLigne = min($montantLigne, round($remiseU * $qte, 2));
+
+                $totalBrut += $montantLigne;
+                $sumLineRemises += $remiseLigne;
+
+                $lignesNormalisees[] = [
+                    'designation' => trim((string) $item['designation']),
+                    'reference_libre' => isset($item['reference_libre']) && trim((string) $item['reference_libre']) !== ''
+                        ? trim((string) $item['reference_libre'])
+                        : null,
+                    'unite_vente' => isset($item['unite_vente']) && trim((string) $item['unite_vente']) !== ''
+                        ? trim((string) $item['unite_vente'])
+                        : 'Unité',
+                    'quantite' => $qte,
+                    'prix_achat_unitaire' => $prixAchat,
+                    'prix_unitaire' => $prixVendu,
+                    'montant' => $montantLigne,
+                    'remise' => $remiseLigne,
+                    'montant_paye' => max(0, round($montantLigne - $remiseLigne, 2)),
+                ];
+            }
+
+            $remiseDemandee = round(max(0, (float) $request->input('remise', 0)), 2);
+            $remiseGlobale = max($remiseDemandee, $sumLineRemises);
+            if ($request->filled('remise_globale_extra')) {
+                $remiseGlobale = round($sumLineRemises + max(0, (float) $request->input('remise_globale_extra')), 2);
+            }
+            $montantTotal = max(0, round($totalBrut - $remiseGlobale, 2));
+
+            $vente = new Vente();
+            $vente->client_id = $client_id;
+            $vente->boutique_id = $boutique_id;
+            $vente->user_id = $user->id;
+            $vente->is_volee = true;
+            $vente->montant_total = $montantTotal;
+            $vente->surplus = 0;
+            $vente->remise = $remiseGlobale;
+
+            $this->applyPaymentDetails($vente, $request->all(), $isProforma);
+
+            if (!$isProforma && $request->boolean('deduire_cout_caisse', false)) {
+                $dp = is_array($vente->details_paiement) ? $vente->details_paiement : [];
+                $dp['cout_sorti_caisse'] = true;
+                $dp['cout_moyen'] = trim((string) $request->input('cout_moyen', 'especes')) ?: 'especes';
+                $vente->details_paiement = $dp;
+            }
+
+            $vente->date_vente = $request->input('date', now()->format('Y-m-d'));
+            $vente->save();
+
+            foreach ($lignesNormalisees as $ligne) {
+                $detail = new DetailVente();
+                $detail->vente_id = $vente->id;
+                $detail->produit_id = null;
+                $detail->designation = $ligne['designation'];
+                $detail->reference_libre = $ligne['reference_libre'];
+                $detail->unite_vente = $ligne['unite_vente'];
+                $detail->quantite = $ligne['quantite'];
+                $detail->quantite_restante = $ligne['quantite'];
+                $detail->quantite_conditionnement = 1;
+                $detail->mode_tarif = 'volee';
+                $detail->prix_base = $ligne['prix_unitaire'];
+                $detail->prix_unitaire = $ligne['prix_unitaire'];
+                $detail->prix_achat_unitaire = $ligne['prix_achat_unitaire'];
+                $detail->surplus_unitaire = 0;
+                $detail->surplus = 0;
+                $detail->montant = $ligne['montant'];
+                $detail->remise = $ligne['remise'];
+                $detail->montant_total = $ligne['montant'];
+                $detail->montant_paye = $ligne['montant_paye'];
+                $detail->save();
+            }
+
+            $facture = null;
+            if (!$isProforma) {
+                $facture = Facture::create([
+                    'client_id' => $client_id,
+                    'boutique_id' => $boutique_id,
+                    'montant_total' => $vente->montant_total,
+                    'date_facturation' => $vente->date_vente,
+                    'statut' => ($vente->type_paiement === 'credit' ? 'en attente' : 'payée'),
+                    'description' => 'Facture Vente à la volée #' . $vente->id,
+                ]);
+
+                FactureVente::create([
+                    'facture_id' => $facture->id,
+                    'vente_id' => $vente->id,
+                ]);
+
+                // Comptabilité automatique SYSCOHADA (7019 / 411 / 571 / optionnel 6019)
+                app(\App\Services\ComptaService::class)->enregistrerVente($vente);
+            }
+
+            DB::commit();
+            BoutiqueCacheService::bump($boutique_id, ['ventes', 'dashboard', 'clients']);
+
+            $vente->load(['client', 'user', 'detailVentes']);
+            if (!$user->isAdminRole()) {
+                $vente->detailVentes->each->makeHidden('prix_achat_unitaire');
+            }
+
+            return response()->json([
+                'message' => $isProforma ? 'Pro-forma à la volée généré' : 'Vente à la volée enregistrée',
+                'venteID' => $vente->id,
+                'factID' => $facture?->id,
+                'vente' => $vente,
+            ], 201);
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return response()->json(['message' => $e->getMessage()], 400);
+        }
     }
 
     public function historiqueVenteSelected($id)
@@ -735,9 +1065,10 @@ class VenteController extends Controller
         // 1. All synced years for this boutique from Annees table (multi-exercices)
         $anneesBoutique = \App\Models\Annee::syncAndList($boutique_id ? (int) $boutique_id : null);
 
-        // 2. Any additional years with recorded sales
+        // 2. Any additional years with recorded stock sales (is_volee exclu du CA stock)
         $yearCol = $this->getYearRawExpr('date_vente');
         $anneesVentes = Vente::where('boutique_id', $boutique_id)
+            ->where('is_volee', false)
             ->whereIn('statut', ['validee', 'payee', 'credit'])
             ->selectRaw("{$yearCol} as annee, SUM(montant_total) as ca")
             ->groupByRaw($yearCol)
@@ -773,12 +1104,13 @@ class VenteController extends Controller
         $dateFin = $request->query('date_fin');
         $mois = $request->query('mois');
 
-        // Calculate movements
+        // Calculate movements (stock uniquement)
         $movQuery = Inventaire::with(['produit.stock', 'vente'])
             ->where('boutique_id', $boutique_id)
             ->whereNotNull('vente_id')
             ->whereHas('vente', function($q) {
-                $q->whereIn('statut', ['validee', 'payee', 'credit']);
+                $q->where('is_volee', false)
+                  ->whereIn('statut', ['validee', 'payee', 'credit']);
             });
 
         if ($dateDebut && $dateFin) {
@@ -798,6 +1130,12 @@ class VenteController extends Controller
                 'ca' => 0,
                 'qtv' => 0,
                 'cout_achat' => 0,
+                'ca_volee' => 0,
+                'cout_volee' => 0,
+                'qtv_volee' => 0,
+                'benefice_volee' => 0,
+                'benefice_stock' => 0,
+                'benefice_net' => 0,
                 'remises_traitees' => []
             ];
         }
@@ -818,8 +1156,9 @@ class VenteController extends Controller
             }
         }
 
-        // Le Chiffre d'Affaires net mensuel doit refléter fidèlement le montant_total net des ventes validées
+        // Le Chiffre d'Affaires net mensuel doit refléter fidèlement le montant_total net des ventes en stock validées
         $ventesValidesQuery = Vente::where('boutique_id', $boutique_id)
+            ->where('is_volee', false)
             ->whereIn('statut', ['validee', 'payee', 'credit']);
 
         if ($dateDebut && $dateFin) {
@@ -838,6 +1177,43 @@ class VenteController extends Controller
         foreach ($ventesValides as $v) {
             $m = (int)\Carbon\Carbon::parse($v->date_vente)->month;
             $statsMensuelles[$m]['ca'] += (float)$v->montant_total;
+        }
+
+        // Ventes à la volée : seul le bénéfice net s'ajoute au bénéfice total du CA (hors CA stock)
+        $ventesVoleeQuery = Vente::with('detailVentes')
+            ->where('boutique_id', $boutique_id)
+            ->where('is_volee', true)
+            ->whereIn('statut', ['validee', 'payee', 'credit']);
+
+        if ($dateDebut && $dateFin) {
+            $ventesVoleeQuery->whereBetween('date_vente', [$dateDebut, $dateFin]);
+        } elseif ($mois) {
+            $ventesVoleeQuery->whereYear('date_vente', $targetYear)->whereMonth('date_vente', (int)$mois);
+        } else {
+            $ventesVoleeQuery->whereYear('date_vente', $targetYear);
+        }
+
+        foreach ($ventesVoleeQuery->get() as $vv) {
+            $m = (int)\Carbon\Carbon::parse($vv->date_vente)->month;
+            $coutVolee = 0.0;
+            $qteVolee = 0.0;
+            foreach ($vv->detailVentes as $dv) {
+                $qteLigne = (float) $dv->quantite;
+                $qteVolee += $qteLigne;
+                $coutVolee += $qteLigne * max(0, (float) ($dv->prix_achat_unitaire ?? 0));
+            }
+            $caVolee = (float) $vv->montant_total;
+            $benefVolee = round($caVolee - $coutVolee, 2);
+
+            $statsMensuelles[$m]['ca_volee'] += $caVolee;
+            $statsMensuelles[$m]['cout_volee'] += round($coutVolee, 2);
+            $statsMensuelles[$m]['qtv_volee'] += round($qteVolee, 3);
+            $statsMensuelles[$m]['benefice_volee'] += $benefVolee;
+        }
+
+        for ($i = 1; $i <= 12; $i++) {
+            $statsMensuelles[$i]['benefice_stock'] = round($statsMensuelles[$i]['ca'] - $statsMensuelles[$i]['cout_achat'], 2);
+            $statsMensuelles[$i]['benefice_net'] = round($statsMensuelles[$i]['benefice_stock'] + $statsMensuelles[$i]['benefice_volee'], 2);
         }
 
         $moisGlobal = array_values($statsMensuelles);
@@ -868,6 +1244,11 @@ class VenteController extends Controller
             'total_ca' => 0,
             'total_qtv' => 0,
             'total_benefice' => 0,
+            'total_benefice_stock' => 0,
+            'total_benefice_volee' => 0,
+            'total_ca_volee' => 0,
+            'total_cout_volee' => 0,
+            'total_qtv_volee' => 0,
             'total_cout_achat' => 0,
             'taux_marge' => 0
         ];
@@ -876,7 +1257,12 @@ class VenteController extends Controller
             $globalStats['total_ca'] += $m['ca'];
             $globalStats['total_qtv'] += $m['qtv'];
             $globalStats['total_cout_achat'] += $m['cout_achat'];
-            $globalStats['total_benefice'] += ($m['ca'] - $m['cout_achat']);
+            $globalStats['total_benefice_stock'] += ($m['ca'] - $m['cout_achat']);
+            $globalStats['total_benefice_volee'] += $m['benefice_volee'];
+            $globalStats['total_ca_volee'] += $m['ca_volee'];
+            $globalStats['total_cout_volee'] += $m['cout_volee'];
+            $globalStats['total_qtv_volee'] += $m['qtv_volee'];
+            $globalStats['total_benefice'] += ($m['ca'] - $m['cout_achat']) + $m['benefice_volee'];
         }
 
         if ($globalStats['total_ca'] > 0) {
@@ -923,167 +1309,8 @@ class VenteController extends Controller
 
     public function getVenteByAnnee(Request $request, $annee)
     {
-        /** @var \App\Models\User $user */
-        $user = Auth::user();
-        if (!$user || !$user->hasPermission('can_view_ca')) {
-            return response()->json([
-                'error' => "Accès refusé. Vous n'êtes pas autorisé à consulter le Chiffre d'Affaires."
-            ], 403);
-        }
-
-        $boutique_id = $this->getBoutiqueId();
-        $targetYear = (int)$annee;
-
-        $dateDebut = $request->query('date_debut');
-        $dateFin = $request->query('date_fin');
-        $mois = $request->query('mois');
-
-        $movQuery = Inventaire::with(['produit.stock', 'vente'])
-            ->where('boutique_id', $boutique_id)
-            ->whereNotNull('vente_id')
-            ->whereHas('vente', function($q) {
-                $q->whereIn('statut', ['validee', 'payee', 'credit']);
-            });
-
-        if ($dateDebut && $dateFin) {
-            $movQuery->whereBetween('date', [$dateDebut, $dateFin]);
-        } elseif ($mois) {
-            $movQuery->whereYear('date', $targetYear)->whereMonth('date', (int)$mois);
-        } else {
-            $movQuery->whereYear('date', $targetYear);
-        }
-
-        $mouvements = $movQuery->get();
-
-        $statsMensuelles = [];
-        for ($i = 1; $i <= 12; $i++) {
-            $statsMensuelles[$i] = [
-                'mois_num' => $i,
-                'ca' => 0,
-                'qtv' => 0,
-                'cout_achat' => 0,
-                'remises_traitees' => []
-            ];
-        }
-
-        foreach ($mouvements as $mov) {
-            $m = (int)\Carbon\Carbon::parse($mov->date)->month;
-            $pxA = $mov->prix_achat !== null ? (float)$mov->prix_achat : ($mov->produit_id ? (float)($mov->produit->stock->prix_achat ?? 0) : 0);
-            $pxV = $mov->prix_vente !== null ? (float)$mov->prix_vente : ($mov->produit_id ? (float)($mov->produit->stock->prix_vente ?? 0) : 0);
-            
-            if ($mov->type === 'retrait') {
-                $statsMensuelles[$m]['ca'] += ($mov->quantite * $pxV);
-                $statsMensuelles[$m]['qtv'] += $mov->quantite;
-                $statsMensuelles[$m]['cout_achat'] += ($mov->quantite * $pxA);
-            } else {
-                $statsMensuelles[$m]['ca'] -= ($mov->quantite * $pxV);
-                $statsMensuelles[$m]['qtv'] -= $mov->quantite;
-                $statsMensuelles[$m]['cout_achat'] -= ($mov->quantite * $pxA);
-            }
-        }
-
-        $ventesValidesQuery = Vente::where('boutique_id', $boutique_id)
-            ->whereIn('statut', ['validee', 'payee', 'credit']);
-
-        if ($dateDebut && $dateFin) {
-            $ventesValidesQuery->whereBetween('date_vente', [$dateDebut, $dateFin]);
-        } elseif ($mois) {
-            $ventesValidesQuery->whereYear('date_vente', $targetYear)->whereMonth('date_vente', (int)$mois);
-        } else {
-            $ventesValidesQuery->whereYear('date_vente', $targetYear);
-        }
-
-        $ventesValides = $ventesValidesQuery->get();
-        for ($i = 1; $i <= 12; $i++) {
-            $statsMensuelles[$i]['ca'] = 0;
-        }
-        foreach ($ventesValides as $v) {
-            $m = (int)\Carbon\Carbon::parse($v->date_vente)->month;
-            $statsMensuelles[$m]['ca'] += (float)$v->montant_total;
-        }
-
-        $moisGlobal = array_values($statsMensuelles);
-
-        if ($mois) {
-            $mInt = (int)$mois;
-            $venteList = isset($statsMensuelles[$mInt]) ? [$statsMensuelles[$mInt]] : [];
-        } elseif ($dateDebut && $dateFin) {
-            $startM = (int)\Carbon\Carbon::parse($dateDebut)->month;
-            $endM = (int)\Carbon\Carbon::parse($dateFin)->month;
-            $venteList = [];
-            for ($i = min($startM, $endM); $i <= max($startM, $endM); $i++) {
-                if (isset($statsMensuelles[$i])) {
-                    $venteList[] = $statsMensuelles[$i];
-                }
-            }
-            usort($venteList, function($a, $b) {
-                return $b['mois_num'] - $a['mois_num'];
-            });
-        } else {
-            $venteList = array_values($statsMensuelles);
-            usort($venteList, function($a, $b) {
-                return $b['mois_num'] - $a['mois_num'];
-            });
-        }
-
-        $annualStats = [
-            'total_ca' => 0,
-            'total_qtv' => 0,
-            'total_benefice' => 0,
-            'total_cout_achat' => 0,
-            'taux_marge' => 0
-        ];
-
-        foreach ($venteList as $m) {
-            $annualStats['total_ca'] += $m['ca'];
-            $annualStats['total_qtv'] += $m['qtv'];
-            $annualStats['total_cout_achat'] += $m['cout_achat'];
-            $annualStats['total_benefice'] += ($m['ca'] - $m['cout_achat']);
-        }
-
-        if ($annualStats['total_ca'] > 0) {
-            $annualStats['taux_marge'] = round(($annualStats['total_benefice'] / $annualStats['total_ca']) * 100, 1);
-        }
-
-        // Years list
-        $anneesBoutique = \App\Models\Annee::syncAndList($boutique_id ? (int) $boutique_id : null);
-
-        $yearCol = $this->getYearRawExpr('date_vente');
-        $anneesVentes = Vente::where('boutique_id', $boutique_id)
-            ->whereIn('statut', ['validee', 'payee', 'credit'])
-            ->selectRaw("{$yearCol} as annee, SUM(montant_total) as ca")
-            ->groupByRaw($yearCol)
-            ->get()
-            ->keyBy('annee');
-
-        $allYears = $anneesBoutique->pluck('annee')->merge($anneesVentes->keys())->unique()->sortDesc()->values();
-        if ($allYears->isEmpty()) {
-            $allYears = collect([\App\Models\Annee::resolveActiveYear($boutique_id ? (int) $boutique_id : null)]);
-        }
-
-        $parAnnee = [];
-        foreach ($allYears as $y) {
-            $anneeModel = $anneesBoutique->first(function($item) use ($y) {
-                return (int)$item->annee === (int)$y;
-            });
-            $venteModel = $anneesVentes->get((int)$y);
-            $parAnnee[] = [
-                'annee' => (int)$y,
-                'ca' => $venteModel ? (float)$venteModel->ca : 0,
-                'is_active' => $anneeModel ? (bool)$anneeModel->is_active : false,
-            ];
-        }
-
-        return response()->json([
-            'par_annee' => $parAnnee,
-            'par_mois' => $venteList,
-            'mois_global' => $moisGlobal,
-            'annual_stats' => $annualStats,
-            'annee_actuelle' => $targetYear,
-            'date_debut' => $dateDebut,
-            'date_fin' => $dateFin,
-            'mois_selectionne' => $mois ? (int)$mois : null
-        ], 200);
+        $request->merge(['annee' => (int) $annee]);
+        return $this->chiffre($request);
     }
 
     public function getVenteByMois($annee, $mois)
@@ -1091,6 +1318,7 @@ class VenteController extends Controller
         $boutique_id = $this->getBoutiqueId();
         $dayCol = $this->getDayRawExpr('date_vente');
         $venteAnneeMois = Vente::where('boutique_id', $boutique_id)
+            ->where('is_volee', false)
             ->whereIn('statut', ['validee', 'payee', 'credit'])
             ->whereYear('date_vente', (int)$annee)
             ->whereMonth('date_vente', (int)$mois)
@@ -1108,6 +1336,7 @@ class VenteController extends Controller
         
         $ventesJour = DB::table('ventes')
             ->where('boutique_id', $boutique_id)
+            ->where('is_volee', false)
             ->whereIn('statut', ['validee', 'payee', 'credit'])
             ->whereDate('date_vente', $targetDate)
             ->get(['montant_total', 'created_at', 'date_vente']);
@@ -1152,6 +1381,7 @@ class VenteController extends Controller
 
         $ventesMois = DB::table('ventes')
             ->where('boutique_id', $boutique_id)
+            ->where('is_volee', false)
             ->whereIn('statut', ['validee', 'payee', 'credit'])
             ->whereYear('date_vente', (int)$year)
             ->whereMonth('date_vente', (int)$month)
@@ -1195,6 +1425,7 @@ class VenteController extends Controller
         $boutique_id = $this->getBoutiqueId();
         $ventesAnnee = DB::table('ventes')
             ->where('boutique_id', $boutique_id)
+            ->where('is_volee', false)
             ->whereIn('statut', ['validee', 'payee', 'credit'])
             ->whereYear('date_vente', (int)$year)
             ->get(['montant_total', 'date_vente']);
@@ -1853,61 +2084,72 @@ class VenteController extends Controller
 
         DB::beginTransaction();
         try {
-            // 1. Stock Check & Deduction
-            foreach ($vente->detailVentes as $detail) {
-                $stock = Stock::where('produit_id', $detail->produit_id)
-                    ->where('boutique_id', $boutique_id)
-                    ->first();
+            $isVolee = (bool) $vente->is_volee;
 
-                if (!$stock || $stock->quantite < $detail->quantite) {
-                    $pNom = Produit::find($detail->produit_id)->nom ?? 'Produit inconnu';
-                    throw new \Exception("Stock insuffisant pour $pNom ($stock->quantite disponible)");
+            // 1. Stock Check & Deduction (ignoré pour les ventes à la volée / lignes hors-stock)
+            if (!$isVolee) {
+                foreach ($vente->detailVentes as $detail) {
+                    if (!$detail->produit_id) {
+                        continue;
+                    }
+                    $stock = Stock::where('produit_id', $detail->produit_id)
+                        ->where('boutique_id', $boutique_id)
+                        ->first();
+
+                    if (!$stock || $stock->quantite < $detail->quantite) {
+                        $pNom = Produit::find($detail->produit_id)->nom ?? 'Produit inconnu';
+                        $dispo = $stock ? $stock->quantite : 0;
+                        throw new \Exception("Stock insuffisant pour $pNom ($dispo disponible)");
+                    }
+
+                    $stock->quantite -= $detail->quantite;
+                    $stock->save();
+
+                    $lineRemise = (float)($detail->remise ?? 0);
+                    $lineSurplus = (float)($detail->surplus ?? 0);
+
+                    // Log Inventory
+                    Inventaire::create([
+                        'produit_id' => $detail->produit_id,
+                        'boutique_id' => $boutique_id,
+                        'user_id' => $user->id,
+                        'vente_id' => $vente->id,
+                        'quantite' => $detail->quantite,
+                        'type' => 'retrait',
+                        'prix_achat' => $stock ? $stock->prix_achat : 0,
+                        'prix_vente' => $detail->prix_unitaire,
+                        'remise' => $lineRemise,
+                        'surplus' => $lineSurplus,
+                        'description' => 'Conversion Pro-forma #' . $vente->id . ' vers Vente',
+                        'date' => now()->format('Y-m-d')
+                    ]);
                 }
 
-                $stock->quantite -= $detail->quantite;
-                $stock->save();
-
-                $lineRemise = (float)($detail->remise ?? 0);
-                $lineSurplus = (float)($detail->surplus ?? 0);
-
-                // Log Inventory
-                Inventaire::create([
-                    'produit_id' => $detail->produit_id,
-                    'boutique_id' => $boutique_id,
-                    'user_id' => $user->id,
-                    'vente_id' => $vente->id,
-                    'quantite' => $detail->quantite,
-                    'type' => 'retrait',
-                    'prix_achat' => $stock ? $stock->prix_achat : 0,
-                    'prix_vente' => $detail->prix_unitaire,
-                    'remise' => $lineRemise,
-                    'surplus' => $lineSurplus,
-                    'description' => 'Conversion Pro-forma #' . $vente->id . ' vers Vente',
-                    'date' => now()->format('Y-m-d')
-                ]);
-            }
-
-            // Virtual record for extra reduction in conversion too
-            $totalLineRemises = (float)$vente->detailVentes->sum('remise');
-            $totalBrut = (float)$vente->detailVentes->sum('montant');
-            $venteRemise = $request->has('remise') ? (float)$request->input('remise') : (float)$vente->remise;
-            $extraReduction = $venteRemise - $totalLineRemises;
-            
-            if ($extraReduction != 0) {
-                Inventaire::create([
-                    'produit_id' => null,
-                    'boutique_id' => $boutique_id,
-                    'user_id' => $user->id,
-                    'vente_id' => $vente->id,
-                    'quantite' => 0,
-                    'type' => 'retrait',
-                    'prix_achat' => 0,
-                    'prix_vente' => 0,
-                    'remise' => $extraReduction,
-                    'surplus' => 0,
-                    'description' => 'Remise Globale (Conversion pro-forma #' . $vente->id . ')',
-                    'date' => now()->format('Y-m-d')
-                ]);
+                // Virtual record for extra reduction in conversion too
+                $totalLineRemises = (float)$vente->detailVentes->sum('remise');
+                $totalBrut = (float)$vente->detailVentes->sum('montant');
+                $venteRemise = $request->has('remise') ? (float)$request->input('remise') : (float)$vente->remise;
+                $extraReduction = $venteRemise - $totalLineRemises;
+                
+                if ($extraReduction != 0) {
+                    Inventaire::create([
+                        'produit_id' => null,
+                        'boutique_id' => $boutique_id,
+                        'user_id' => $user->id,
+                        'vente_id' => $vente->id,
+                        'quantite' => 0,
+                        'type' => 'retrait',
+                        'prix_achat' => 0,
+                        'prix_vente' => 0,
+                        'remise' => $extraReduction,
+                        'surplus' => 0,
+                        'description' => 'Remise Globale (Conversion pro-forma #' . $vente->id . ')',
+                        'date' => now()->format('Y-m-d')
+                    ]);
+                }
+            } else {
+                $totalBrut = (float)$vente->detailVentes->sum('montant');
+                $venteRemise = $request->has('remise') ? (float)$request->input('remise') : (float)$vente->remise;
             }
 
             // 2. Update Vente Identity
@@ -1915,6 +2157,12 @@ class VenteController extends Controller
             $vente->surplus = (float)$vente->detailVentes->sum('surplus');
             $vente->montant_total = max(0, $totalBrut - $venteRemise);
             $this->applyPaymentDetails($vente, $request->all(), false);
+            if ($isVolee && $request->boolean('deduire_cout_caisse', false)) {
+                $dp = is_array($vente->details_paiement) ? $vente->details_paiement : [];
+                $dp['cout_sorti_caisse'] = true;
+                $dp['cout_moyen'] = trim((string) $request->input('cout_moyen', 'especes')) ?: 'especes';
+                $vente->details_paiement = $dp;
+            }
             $vente->date_vente = now()->format('Y-m-d');
             $vente->save();
 
@@ -1925,7 +2173,7 @@ class VenteController extends Controller
                 'montant_total' => $vente->montant_total,
                 'date_facturation' => now()->format('Y-m-d'),
                 'statut' => ($vente->type_paiement === 'credit' ? 'en attente' : 'payée'),
-                'description' => 'Facture issue de Pro-forma #' . $vente->id
+                'description' => ($isVolee ? 'Facture Vente à la volée issue de Pro-forma #' : 'Facture issue de Pro-forma #') . $vente->id
             ]);
 
             FactureVente::create([
@@ -1937,6 +2185,7 @@ class VenteController extends Controller
             app(\App\Services\ComptaService::class)->enregistrerVente($vente);
 
             DB::commit();
+            BoutiqueCacheService::bump($boutique_id, ['ventes', 'produits', 'dashboard', 'clients']);
             return response()->json([
                 'message' => 'Conversion réussie',
                 'venteID' => $vente->id,

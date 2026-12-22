@@ -20,7 +20,7 @@
             foreach ($vente->detailVentes as $det) {
                 $carnetItems[] = [
                     'qty' => $det->quantite,
-                    'label' => $det->produit->nom ?? 'Article',
+                    'label' => $det->designation ?: ($det->produit?->nom ?? 'Article hors-stock'),
                     'sub' => '',
                     'unit_price' => $det->prix_unitaire,
                     'total' => $det->montant_total,
@@ -105,11 +105,11 @@
                 <tr>
                     <td style="text-align: center; color: #94a3b8; font-size: 7pt;">{{ $itemIndex++ }}</td>
                     <td style="text-align: center; font-size: 7.5pt; color: #64748b; font-weight: 600;">
-                        #{{ str_pad($detail->produit->reference ?? $detail->produit->id, 4, '0', STR_PAD_LEFT) }}
+                        {{ $detail->reference_libre ?: ($detail->produit ? '#' . str_pad($detail->produit->reference ?? $detail->produit->id, 4, '0', STR_PAD_LEFT) : 'VOLÉE') }}
                     </td>
                     <td>
                         <div style="font-weight: 700; color: #0f172a; text-transform: uppercase;">
-                            {{ $detail->produit->nom }}
+                            {{ $detail->designation ?: ($detail->produit?->nom ?? 'Article hors-stock') }}
                         </div>
                     </td>
                     <td style="text-align: center; font-weight: 700; color: #0f172a;">

@@ -91,6 +91,9 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
 
         // Sales (Ventes)
         Route::post('ventes/sync-offline', [VenteController::class, 'syncOffline']);
+        Route::get('ventes-volee', [VenteController::class, 'indexVolee']);
+        Route::post('ventes-volee', [VenteController::class, 'storeVolee']);
+        Route::post('ventes-volee/{id}/convert', [VenteController::class, 'convertProformaToSale'])->whereNumber('id');
         Route::apiResource('ventes', VenteController::class);
         Route::post('retourvente', [VenteController::class, 'modifierVente']);
         Route::get('annulevente/{id}', [VenteController::class, 'annuleVente']);

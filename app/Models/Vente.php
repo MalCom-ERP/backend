@@ -22,6 +22,7 @@ class Vente extends Model
         'montant_recu' => 'float',
         'monnaie_rendue' => 'float',
         'details_paiement' => 'array',
+        'is_volee' => 'boolean',
     ];
     // On definit la relation entre les ventes et les produits
     public function produit()

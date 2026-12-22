@@ -15,6 +15,7 @@ class DetailVente extends Model
         'quantite_restante' => 'float',
         'quantite_conditionnement' => 'float',
         'prix_unitaire' => 'float',
+        'prix_achat_unitaire' => 'float',
         'montant_total' => 'float',
         'remise' => 'float',
         'surplus' => 'float',

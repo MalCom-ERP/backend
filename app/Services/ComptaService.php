@@ -512,8 +512,14 @@ class ComptaService
                 $this->ensureCompteSystem('4431', 'État, TVA facturée sur ventes', 4, 'passif', 'credit');
             }
 
+            $isVolee = (bool) ($vente->is_volee ?? false);
+            $compteProduitVente = $isVolee ? '7019' : '701';
+            if ($isVolee) {
+                $this->ensureCompteSystem('7019', 'Ventes hors-stock / à la volée', 7, 'produit', 'credit');
+            }
+
             $date = $vente->date_vente ? Carbon::parse($vente->date_vente)->format('Y-m-d') : date('Y-m-d');
-            $libelle = "Vente #" . $vente->id . ($vente->client ? " - " . $vente->client->nom : "");
+            $libelle = ($isVolee ? "Vente à la volée #" : "Vente #") . $vente->id . ($vente->client ? " - " . $vente->client->nom : "");
 
             // Assurer l'existence du compte de surplus 7018 si besoin
             if ($surplus > 0) {
@@ -530,14 +536,14 @@ class ComptaService
                 );
             }
 
-            $appendVenteCreditLines = function (array &$lignes) use ($montant, $baseVente, $surplus, $tvaMontant, $tauxTva, $libelle) {
+            $appendVenteCreditLines = function (array &$lignes) use ($montant, $baseVente, $surplus, $tvaMontant, $tauxTva, $libelle, $compteProduitVente) {
                 if ($tvaMontant > 0) {
                     $htTotal = round($montant - $tvaMontant, 2);
                     $htSurplus = ($surplus > 0 && $htTotal > $surplus) ? round($surplus / (1 + ($tauxTva / 100)), 2) : 0.0;
                     $htBase = round($htTotal - $htSurplus, 2);
                     if ($htBase > 0) {
                         $lignes[] = [
-                            'numero' => '701',
+                            'numero' => $compteProduitVente,
                             'debit' => 0,
                             'credit' => $htBase,
                             'libelle' => $libelle . " (HT)",
@@ -559,7 +565,7 @@ class ComptaService
                     ];
                 } elseif ($surplus > 0) {
                     $lignes[] = [
-                        'numero' => '701',
+                        'numero' => $compteProduitVente,
                         'debit' => 0,
                         'credit' => $baseVente,
                         'libelle' => $libelle . " (Prix de base)",
@@ -572,7 +578,7 @@ class ComptaService
                     ];
                 } else {
                     $lignes[] = [
-                        'numero' => '701',
+                        'numero' => $compteProduitVente,
                         'debit' => 0,
                         'credit' => $montant,
                         'libelle' => $libelle,
@@ -659,8 +665,40 @@ class ComptaService
                 );
             }
 
-            // Inventaire permanent optionnel : sortie de stock CAMV (D 6031 / C 311) au CUMP
-            if ($vente->type_paiement !== 'proforma' && $boutique && $boutique->inventaire_permanent) {
+            // Vente à la volée : si le coût d'achat a été décaissé depuis la caisse/banque (opt-in explicite)
+            if ($isVolee && $vente->type_paiement !== 'proforma' && !empty($vente->details_paiement['cout_sorti_caisse'])) {
+                $coutExists = EcritureComptable::where('source_type', 'VenteVoleeCout')
+                    ->where('source_id', $vente->id)
+                    ->exists();
+                if (!$coutExists) {
+                    $vente->loadMissing('detailVentes');
+                    $coutVolee = 0.0;
+                    foreach ($vente->detailVentes as $dv) {
+                        $coutVolee += round((float) $dv->quantite * max(0, (float) ($dv->prix_achat_unitaire ?? 0)), 2);
+                    }
+                    $coutVolee = round($coutVolee, 2);
+                    if ($coutVolee > 0) {
+                        $tresoCout = $this->resolveCompteTresorerie($vente->details_paiement['cout_moyen'] ?? 'especes');
+                        $this->ensureCompteSystem('6019', 'Achats directs hors-stock / à la volée', 6, 'charge', 'debit');
+                        $this->createEcriture(
+                            $vente->boutique_id,
+                            'AC',
+                            $date,
+                            "Coût d'achat direct — Vente à la volée #{$vente->id}",
+                            [
+                                ['numero' => '6019', 'debit' => $coutVolee, 'credit' => 0, 'libelle' => "Coût d'achat direct hors-stock (Vente #{$vente->id})"],
+                                ['numero' => $tresoCout['numero'], 'debit' => 0, 'credit' => $coutVolee, 'libelle' => "Décaissement achat hors-stock ({$tresoCout['label']})"],
+                            ],
+                            'VenteVoleeCout',
+                            $vente->id,
+                            $vente->user_id
+                        );
+                    }
+                }
+            }
+
+            // Inventaire permanent optionnel : sortie de stock CAMV (D 6031 / C 311) au CUMP (ignoré pour vente à la volée)
+            if (!$isVolee && $vente->type_paiement !== 'proforma' && $boutique && $boutique->inventaire_permanent) {
                 $camvExists = EcritureComptable::where('source_type', 'VenteCAMV')
                     ->where('source_id', $vente->id)
                     ->exists();
@@ -751,6 +789,33 @@ class ComptaService
                     $vente->user_id
                 );
 
+                // Contre-passation éventuelle de l'écriture de coût d'achat vente à la volée (6019/571)
+                $origVoleeCout = EcritureComptable::where('source_type', 'VenteVoleeCout')
+                    ->where('source_id', $vente->id)
+                    ->with('lignes')
+                    ->first();
+                if ($origVoleeCout && $origVoleeCout->lignes->count() > 0) {
+                    $lignesCoutRev = [];
+                    foreach ($origVoleeCout->lignes as $lc) {
+                        $lignesCoutRev[] = [
+                            'compte_id' => $lc->compte_id,
+                            'debit' => (float) $lc->credit,
+                            'credit' => (float) $lc->debit,
+                            'libelle' => "Annulation coût direct : Vente à la volée #{$vente->id}",
+                        ];
+                    }
+                    $this->createEcriture(
+                        $vente->boutique_id,
+                        'AC',
+                        $date,
+                        "Annulation coût d'achat — Vente à la volée #{$vente->id}",
+                        $lignesCoutRev,
+                        'AnnulationVenteVoleeCout',
+                        $vente->id,
+                        $vente->user_id
+                    );
+                }
+
                 // Contre-passation éventuelle de l'écriture CAMV (Inventaire permanent 6031/311)
                 $origCamv = EcritureComptable::where('source_type', 'VenteCAMV')
                     ->where('source_id', $vente->id)
@@ -795,7 +860,7 @@ class ComptaService
             $lignes = [];
             if ($baseVente > 0) {
                 $lignes[] = [
-                    'numero' => '701', // Ventes
+                    'numero' => $vente->is_volee ? '7019' : '701', // Ventes (ou hors-stock / à la volée)
                     'debit' => $baseVente,
                     'credit' => 0,
                     'libelle' => $libelle . " (Annulation base)",

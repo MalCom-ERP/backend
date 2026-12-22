@@ -333,7 +333,9 @@ class FactureController extends Controller
             : null;
 
         return [
-            'nomProduit' => $produit ? $produit->nom : 'Produit inconnu',
+            'nomProduit' => $dv->designation ?: ($produit ? $produit->nom : 'Article hors-stock'),
+            'is_volee' => $dv->produit_id === null,
+            'reference_libre' => $dv->reference_libre ?? null,
             'quantite' => $dv->quantite,
             'prixUnitaire' => $dv->prix_unitaire,
             'prixBase' => $dv->prix_base ?? $dv->prix_unitaire,
