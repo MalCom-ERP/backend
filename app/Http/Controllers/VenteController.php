@@ -535,14 +535,18 @@ class VenteController extends Controller
         $endDate = trim((string) $request->input('end_date', ''));
         $annee = trim((string) $request->input('annee', ''));
         $search = trim((string) $request->input('search', ''));
+        $includeVolee = $request->boolean('include_volee', false);
 
         $query = Vente::with([
             'detailVentes.produit',
             'user',
             'client',
             'bonEnlevement.entrepot',
-        ])->where('boutique_id', $boutiqueId)
-          ->where('is_volee', false);
+        ])->where('boutique_id', $boutiqueId);
+
+        if (!$includeVolee) {
+            $query->where('is_volee', false);
+        }
 
         if ($statusFilter === 'payee' || $statusFilter === 'validee') {
             $query->whereIn('statut', ['payee', 'validee']);
@@ -570,9 +574,12 @@ class VenteController extends Controller
             $cleanId = ltrim($search, '#0');
             $query->where(function ($q) use ($search, $cleanId) {
                 $q->where('id', 'like', "%{$search}%")
-                    ->orWhere('client_nom', 'like', "%{$search}%")
-                    ->orWhereHas('client', fn ($c) => $c->where('nom', 'like', "%{$search}%"))
+                    ->orWhereHas('client', fn ($c) => $c->where('nom', 'like', "%{$search}%")->orWhere('telephone', 'like', "%{$search}%"))
                     ->orWhereHas('user', fn ($u) => $u->where('name', 'like', "%{$search}%"))
+                    ->orWhereHas('detailVentes', function ($dv) use ($search) {
+                        $dv->where('designation', 'like', "%{$search}%")
+                            ->orWhere('reference_libre', 'like', "%{$search}%");
+                    })
                     ->orWhereHas('detailVentes.produit', function ($p) use ($search) {
                         $p->where('nom', 'like', "%{$search}%")
                             ->orWhere('reference', 'like', "%{$search}%")

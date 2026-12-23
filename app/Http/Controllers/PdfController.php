@@ -301,7 +301,7 @@ class PdfController extends Controller
         };
 
         if (in_array($type, ['facture', 'proforma', 'bordereau', 'recu_credit'], true)) {
-            $realVente = Vente::with(['detailVentes.produit', 'client', 'user', 'paiementsCredit.user'])
+            $realVente = Vente::with(['detailVentes.produit', 'client', 'user', 'paiementsCredit.user', 'factureVentes'])
                 ->where('boutique_id', $boutique->id)
                 ->orderByDesc('id')
                 ->first();
@@ -488,9 +488,26 @@ class PdfController extends Controller
                 ];
 
             case 'bordereau':
-                $vente = Vente::with(['detailVentes.produit', 'client', 'user', 'boutique'])
-                    ->findOrFail($id);
-                $boutique = $vente->boutique ?: $activeBoutique;
+                $vente = Vente::with(['detailVentes.produit', 'client', 'user', 'boutique', 'factureVentes'])
+                    ->find($id);
+                if (!$vente) {
+                    $facture = \App\Models\Facture::with([
+                        'factureVentes.vente.detailVentes.produit',
+                        'factureVentes.vente.factureVentes',
+                        'factureVentes.vente.client',
+                        'factureVentes.vente.user',
+                        'factureVentes.vente.boutique',
+                        'client',
+                        'boutique',
+                    ])->findOrFail($id);
+                    $vente = $facture->factureVentes->first()?->vente;
+                    if (!$vente) {
+                        abort(404, 'Aucune vente associée à cette facture.');
+                    }
+                    $boutique = $facture->boutique ?: $vente->boutique ?: $activeBoutique;
+                } else {
+                    $boutique = $vente->boutique ?: $activeBoutique;
+                }
                 $strategy = \App\Services\NatureStrategyFactory::make($boutique);
                 return [
                     'vente' => $vente,

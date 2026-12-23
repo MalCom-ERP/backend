@@ -142,10 +142,13 @@ class ComptaProController extends Controller
     public function verrouillerExercice(Request $request, $id)
     {
         $boutiqueId = (int) $this->getBoutiqueId();
-        $request->validate(['date_verrouillage' => 'required|date']);
+        $request->validate(['date_verrouillage' => 'nullable|date']);
         try {
             $ex = $this->comptaPro->verrouillerPeriode($boutiqueId, (int) $id, $request->input('date_verrouillage'), Auth::id());
-            return response()->json(['message' => 'Période verrouillée.', 'exercice' => $ex], 200);
+            return response()->json([
+                'message' => $ex->date_verrouillage ? 'Période verrouillée.' : 'Période déverrouillée.',
+                'exercice' => $ex,
+            ], 200);
         } catch (\Exception $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }

@@ -272,6 +272,8 @@ class FactureController extends Controller
         $docTheme = DocumentTheme::fromBoutique($boutique);
 
         $response = [
+            'idVente' => $firstVente?->id,
+            'idFacture' => $facture?->id,
             'nomClient' => $nomClient,
             'numeroClient' => $numeroClient,
             'adresseClient' => $adresseClient,

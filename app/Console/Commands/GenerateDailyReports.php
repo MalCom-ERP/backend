@@ -66,9 +66,11 @@ class GenerateDailyReports extends Command
                     $this->info("  ✓ Email envoyé à {$recipient->email}");
                 }
 
-                // Send via WhatsApp
-                $controller->sendWhatsApp($report->id);
-                $this->info("  ✓ Notification WhatsApp envoyée");
+                // Send via WhatsApp only if Evolution API is configured
+                if (app(\App\Services\WhatsAppService::class)->isConfigured()) {
+                    $controller->sendWhatsApp($report->id);
+                    $this->info("  ✓ Notification WhatsApp envoyée");
+                }
 
                 $report->sent_at = now();
                 $report->save();

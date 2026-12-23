@@ -6,6 +6,13 @@ use Illuminate\Support\Facades\Log;
 
 class WhatsAppService
 {
+    public function isConfigured(): bool
+    {
+        return !empty(config('services.whatsapp.url'))
+            && !empty(config('services.whatsapp.key'))
+            && !empty(config('services.whatsapp.instance'));
+    }
+
     /**
      * Send a WhatsApp message (currently just logs)
      * 
@@ -21,14 +28,13 @@ class WhatsAppService
         // Evolution API requires phone with country code (e.g. 225...)
         // We assume the user has entered it correctly or we could add a prefix if missing
         
+        if (!$this->isConfigured()) {
+            return false;
+        }
+
         $url = config('services.whatsapp.url');
         $key = config('services.whatsapp.key');
         $instance = config('services.whatsapp.instance');
-
-        if (!$key || !$url || !$instance) {
-            Log::error("WhatsApp configuration missing");
-            return false;
-        }
 
         try {
             $response = \Illuminate\Support\Facades\Http::withHeaders([

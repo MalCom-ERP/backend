@@ -174,11 +174,22 @@ class ComptaProService
         );
     }
 
-    public function verrouillerPeriode(int $boutiqueId, int $exerciceId, string $dateVerrouillage, ?int $userId = null): ExerciceComptable
+    public function verrouillerPeriode(int $boutiqueId, int $exerciceId, ?string $dateVerrouillage, ?int $userId = null): ExerciceComptable
     {
         $ex = ExerciceComptable::where('boutique_id', $boutiqueId)->findOrFail($exerciceId);
         if ($ex->statut === 'cloture') {
             throw new \Exception("L'exercice {$ex->code} est déjà clôturé.");
+        }
+
+        if ($dateVerrouillage === null || trim($dateVerrouillage) === '') {
+            $ex->date_verrouillage = null;
+            $ex->save();
+
+            $this->logAudit($boutiqueId, $userId, 'DEVERROUILLAGE_PERIODE', 'ExerciceComptable', $ex->id, [
+                'exercice' => $ex->code,
+            ]);
+
+            return $ex;
         }
 
         $ex->date_verrouillage = Carbon::parse($dateVerrouillage)->format('Y-m-d');
