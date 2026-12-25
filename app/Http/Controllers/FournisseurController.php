@@ -23,12 +23,12 @@ use Illuminate\Validation\ValidationException;
 class FournisseurController extends Controller
 {
     private const ACHAT_RELATIONS = [
-        'fournisseur',
-        'boutique',
-        'entrepotDestination',
-        'user',
-        'details.produit',
-        'paiements.user',
+        'fournisseur:id,boutique_id,nom,entreprise,telephone,email,adresse,pays_ville,type_fournisseur,nif,rccm,delai_paiement_jours,notes,is_active,deleted_at',
+        'boutique:id,nom,type_etablissement',
+        'entrepotDestination:id,nom,type_etablissement',
+        'user:id,name',
+        'details.produit:id,nom,reference,image,unite_base,unite_conditionnement,quantite_conditionnement,prix_conditionnement,categorie_id',
+        'paiements.user:id,name',
     ];
 
     /**
@@ -388,7 +388,7 @@ class FournisseurController extends Controller
         $anneeActive = Annee::resolveActiveYear((int) $boutiqueId);
         $availableYears = Annee::listAvailableYears((int) $boutiqueId, $scopeGroup);
 
-        $achatsAllQuery = CommandeAchat::with(self::ACHAT_RELATIONS)
+        $achatsAllQuery = CommandeAchat::select(['id', 'date_commande', 'date_echeance', 'statut', 'montant_restant'])
             ->where('fournisseur_id', $fournisseur->id);
         if ($scopeGroup) {
             $achatsAllQuery->whereIn('boutique_id', $groupIds);
@@ -410,14 +410,22 @@ class FournisseurController extends Controller
         rsort($availableYears);
 
         // Dettes 401 globales ouvertes (toutes années confondues, ordonnées FIFO pour règlement intégral)
-        $dettesOuvertes = $achatsAll
+        $openDebtIds = $achatsAll
             ->filter(fn ($a) => $a->statut === 'recu' && (float) $a->montant_restant > 0.005)
-            ->sortBy(function ($a) {
-                $echeance = $a->date_echeance ? Carbon::parse($a->date_echeance)->format('Y-m-d') : ($a->date_commande ? Carbon::parse($a->date_commande)->format('Y-m-d') : '9999-12-31');
-                $cmd = $a->date_commande ? Carbon::parse($a->date_commande)->format('Y-m-d') : '9999-12-31';
-                return $echeance . '|' . $cmd . '|' . str_pad((string) $a->id, 10, '0', STR_PAD_LEFT);
-            })
-            ->values();
+            ->pluck('id')
+            ->all();
+
+        $dettesOuvertes = !empty($openDebtIds)
+            ? CommandeAchat::with(self::ACHAT_RELATIONS)
+                ->whereIn('id', $openDebtIds)
+                ->get()
+                ->sortBy(function ($a) {
+                    $echeance = $a->date_echeance ? Carbon::parse($a->date_echeance)->format('Y-m-d') : ($a->date_commande ? Carbon::parse($a->date_commande)->format('Y-m-d') : '9999-12-31');
+                    $cmd = $a->date_commande ? Carbon::parse($a->date_commande)->format('Y-m-d') : '9999-12-31';
+                    return $echeance . '|' . $cmd . '|' . str_pad((string) $a->id, 10, '0', STR_PAD_LEFT);
+                })
+                ->values()
+            : collect();
 
         // Achats filtrés par exercice / plage de dates
         $achatsQuery = CommandeAchat::with(self::ACHAT_RELATIONS)
@@ -604,7 +612,8 @@ class FournisseurController extends Controller
             ->values();
 
         // Stats globales & période de la boutique active
-        $allBoutiqueAchats = CommandeAchat::where('boutique_id', $boutiqueId)
+        $allBoutiqueAchats = CommandeAchat::select(['id', 'statut', 'montant_restant', 'date_echeance'])
+            ->where('boutique_id', $boutiqueId)
             ->where('statut', '!=', 'annule')
             ->get();
         $open401 = $allBoutiqueAchats->filter(fn ($a) => $a->statut === 'recu' && (float) $a->montant_restant > 0.005);
@@ -1044,7 +1053,7 @@ class FournisseurController extends Controller
 
         return response()->json([
             'message' => 'Règlement fournisseur enregistré et imputé au compte 401 avec succès.',
-            'paiement' => $paiement->load('user'),
+            'paiement' => $paiement->load('user:id,name'),
             'achat' => $achat->fresh(self::ACHAT_RELATIONS),
         ], 201);
     }
@@ -1205,7 +1214,7 @@ class FournisseurController extends Controller
                 // Écriture SYSCOHADA équilibrée : Débit 401 / Crédit 571 ou 521
                 $comptaService->enregistrerPaiementFournisseur($paiement, $achat);
 
-                $paiementsCrees[] = $paiement->load('user');
+                $paiementsCrees[] = $paiement->load('user:id,name');
                 $repartitions[] = [
                     'commande_achat_id' => $achat->id,
                     'reference' => $achat->reference,
