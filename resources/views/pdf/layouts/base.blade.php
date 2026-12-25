@@ -10,9 +10,19 @@
         $brandSecondary = $docTheme['secondary'];
         $paperSizePage = $paperSize ?? 'A4';
         $genFont = (float) ($docTheme['taille_police_generale'] ?? 8.5);
+        $enteteFont = (float) ($docTheme['taille_police_entete'] ?? 8.0);
+        $enteteWeight = !empty($docTheme['entete_en_gras']) ? '700' : '400';
+        $clientFont = (float) ($docTheme['taille_police_client'] ?? 8.0);
+        $clientWeight = !empty($docTheme['client_en_gras']) ? '700' : '400';
         $tblFont = (float) ($docTheme['taille_police_tableau'] ?? 8.0);
         $tblHeadFont = round(max(6.0, $tblFont - 0.6), 1);
+        $tblWeight = !empty($docTheme['tableau_en_gras']) ? '700' : '400';
         $desigWeight = !empty($docTheme['designation_en_gras']) ? '700' : '400';
+        $totFont = (float) ($docTheme['taille_police_totaux'] ?? 8.5);
+        $totWeight = !empty($docTheme['totaux_en_gras']) ? '700' : '400';
+        $totStrongWeight = !empty($docTheme['totaux_en_gras']) ? '900' : '400';
+        $sigFont = (float) ($docTheme['taille_police_signatures'] ?? 7.5);
+        $sigWeight = !empty($docTheme['signatures_en_gras']) ? '700' : '400';
     @endphp
     <style>
         @page {
@@ -200,6 +210,7 @@
         .table-data td {
             padding: 7px 8px;
             font-size: {{ $tblFont }}pt;
+            font-weight: {{ $tblWeight }};
             border-bottom: 1px solid #f1f5f9;
             border-left: none;
             border-right: none;
@@ -219,7 +230,8 @@
 
         .totals-table td {
             padding: 4px 6px;
-            font-size: {{ $genFont }}pt;
+            font-size: {{ $totFont }}pt;
+            font-weight: {{ $totWeight }};
             border: none;
         }
 
@@ -227,13 +239,14 @@
             color: #64748b;
             text-align: right;
             padding-right: 10px;
-            font-size: 7.5pt;
+            font-size: {{ round(max(6.5, $totFont - 0.5), 1) }}pt;
+            font-weight: {{ $totWeight }};
         }
 
         .totals-table .total-amount {
             color: #0f172a;
             text-align: right;
-            font-weight: 600;
+            font-weight: {{ $totWeight }};
             width: 42%;
         }
 
@@ -246,15 +259,15 @@
 
         .totals-table .highlight-row .total-label,
         .totals-table .grand-total .total-label {
-            font-size: 8.5pt;
-            font-weight: 900;
+            font-size: {{ $totFont }}pt;
+            font-weight: {{ $totStrongWeight }};
             color: #0f172a;
         }
 
         .totals-table .highlight-row .total-amount,
         .totals-table .grand-total .total-amount {
-            font-size: 10pt;
-            font-weight: 900;
+            font-size: {{ round($totFont + 1.5, 1) }}pt;
+            font-weight: {{ $totStrongWeight }};
             color: #0f172a;
         }
 
@@ -290,8 +303,8 @@
         }
 
         .signature-title {
-            font-size: 7pt;
-            font-weight: 700;
+            font-size: {{ $sigFont }}pt;
+            font-weight: {{ $sigWeight }};
             text-transform: uppercase;
             color: #475569;
             letter-spacing: 0.5px;

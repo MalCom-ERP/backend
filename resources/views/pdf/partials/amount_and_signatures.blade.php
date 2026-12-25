@@ -9,6 +9,8 @@
     $amountWordsValue = $amountWords ?? null;
     $threeVisas = $threeVisas ?? null;
     $sigHeight = (strtoupper((string) ($paperSize ?? 'A4')) === 'A5') ? '48px' : '58px';
+    $sigFont = (float) ($docTheme['taille_police_signatures'] ?? 7.5);
+    $sigWeight = !empty($docTheme['signatures_en_gras']) ? '700' : '400';
 @endphp
 
 <div class="doc-closing-block">
@@ -29,7 +31,7 @@
             <table style="width: 100%; border-collapse: collapse; border: 1.2px solid {{ $p }};">
                 <tr>
                     @foreach($visaTitles as $vt)
-                        <th style="width: 33.33%; background-color: #e2e8f0; color: {{ $p }}; border: 1px solid #64748b; padding: 4px 6px; font-size: 6.3pt; font-weight: 900; text-transform: uppercase; text-align: center;">
+                        <th style="width: 33.33%; background-color: #e2e8f0; color: {{ $p }}; border: 1px solid #64748b; padding: 4px 6px; font-size: {{ $sigFont }}pt; font-weight: {{ $sigWeight }}; text-transform: uppercase; text-align: center;">
                             {{ $vt }}
                         </th>
                     @endforeach
@@ -55,12 +57,12 @@
             <table style="width: 100%; border-collapse: collapse;">
                 <tr>
                     <td style="width: 47%; vertical-align: top; background-color: {{ $bg }}; border: 1px solid #cbd5e1; border-top: 2.5px solid {{ $p }}; border-radius: 5px; padding: 7px 10px;">
-                        <div style="font-size: 6.6pt; font-weight: 900; text-transform: uppercase; color: {{ $p }}; letter-spacing: 0.4px; text-align: center;">{{ $sigClient }}</div>
+                        <div style="font-size: {{ $sigFont }}pt; font-weight: {{ $sigWeight }}; text-transform: uppercase; color: {{ $p }}; letter-spacing: 0.4px; text-align: center;">{{ $sigClient }}</div>
                         <div style="height: 54px; border-bottom: 1px dashed #94a3b8; margin: 4px 12px 2px 12px;"></div>
                     </td>
                     <td style="width: 6%;"></td>
                     <td style="width: 47%; vertical-align: top; background-color: {{ $bg }}; border: 1px solid #cbd5e1; border-top: 2.5px solid {{ $s }}; border-radius: 5px; padding: 7px 10px;">
-                        <div style="font-size: 6.6pt; font-weight: 900; text-transform: uppercase; color: {{ $s }}; letter-spacing: 0.4px; text-align: center;">{{ $sigBoutique }}</div>
+                        <div style="font-size: {{ $sigFont }}pt; font-weight: {{ $sigWeight }}; text-transform: uppercase; color: {{ $s }}; letter-spacing: 0.4px; text-align: center;">{{ $sigBoutique }}</div>
                         <div style="height: 54px; border-bottom: 1px dashed #94a3b8; margin: 4px 12px 2px 12px;"></div>
                     </td>
                 </tr>
@@ -69,12 +71,12 @@
             <table style="width: 100%; border-collapse: collapse;">
                 <tr>
                     <td style="width: 47%; vertical-align: top; border: 1px solid #d6d3d1; border-bottom: 2px solid {{ $s }}; background-color: #ffffff; padding: 7px 10px;">
-                        <div style="font-size: 6.8pt; font-weight: bold; text-transform: uppercase; color: {{ $p }}; letter-spacing: 0.8px; text-align: center;">{{ $sigClient }}</div>
+                        <div style="font-size: {{ $sigFont }}pt; font-weight: {{ $sigWeight }}; text-transform: uppercase; color: {{ $p }}; letter-spacing: 0.8px; text-align: center;">{{ $sigClient }}</div>
                         <div style="height: 56px;"></div>
                     </td>
                     <td style="width: 6%;"></td>
                     <td style="width: 47%; vertical-align: top; border: 1px solid #d6d3d1; border-bottom: 2px solid {{ $s }}; background-color: #ffffff; padding: 7px 10px;">
-                        <div style="font-size: 6.8pt; font-weight: bold; text-transform: uppercase; color: {{ $p }}; letter-spacing: 0.8px; text-align: center;">{{ $sigBoutique }}</div>
+                        <div style="font-size: {{ $sigFont }}pt; font-weight: {{ $sigWeight }}; text-transform: uppercase; color: {{ $p }}; letter-spacing: 0.8px; text-align: center;">{{ $sigBoutique }}</div>
                         <div style="height: 56px;"></div>
                     </td>
                 </tr>
@@ -83,12 +85,12 @@
             <table style="width: 100%; border-collapse: collapse;">
                 <tr>
                     <td style="width: 46%; text-align: left; vertical-align: top; padding: 0;">
-                        <div style="font-size: 6.4pt; font-weight: bold; text-transform: uppercase; color: {{ $s }}; letter-spacing: 0.9px;">{{ $sigClient }}</div>
+                        <div style="font-size: {{ $sigFont }}pt; font-weight: {{ $sigWeight }}; text-transform: uppercase; color: {{ $s }}; letter-spacing: 0.9px;">{{ $sigClient }}</div>
                         <div style="height: 56px; border-bottom: 1px solid {{ $p }};"></div>
                     </td>
                     <td style="width: 8%;"></td>
                     <td style="width: 46%; text-align: left; vertical-align: top; padding: 0;">
-                        <div style="font-size: 6.4pt; font-weight: bold; text-transform: uppercase; color: {{ $s }}; letter-spacing: 0.9px;">{{ $sigBoutique }}</div>
+                        <div style="font-size: {{ $sigFont }}pt; font-weight: {{ $sigWeight }}; text-transform: uppercase; color: {{ $s }}; letter-spacing: 0.9px;">{{ $sigBoutique }}</div>
                         <div style="height: 56px; border-bottom: 1px solid {{ $p }};"></div>
                     </td>
                 </tr>

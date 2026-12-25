@@ -6,6 +6,12 @@
     $font = $docTheme['font_family'] ?? "'DejaVu Sans', Helvetica, Arial, sans-serif";
     $tblFont = (float) ($docTheme['taille_police_tableau'] ?? 8.0);
     $tblHeadFont = round(max(6.0, $tblFont - 0.6), 1);
+    $tblWeight = !empty($docTheme['tableau_en_gras']) ? '700' : '400';
+    $totFont = (float) ($docTheme['taille_police_totaux'] ?? 8.5);
+    $totWeight = !empty($docTheme['totaux_en_gras']) ? '700' : '400';
+    $totStrongWeight = !empty($docTheme['totaux_en_gras']) ? '900' : '400';
+    $sigFont = (float) ($docTheme['taille_police_signatures'] ?? 7.5);
+    $sigWeight = !empty($docTheme['signatures_en_gras']) ? '700' : '400';
 @endphp
 
 /* Utilitaires communs à tous les modèles */
@@ -13,7 +19,8 @@
     margin-top: 8px;
     padding: 6px 8px;
     border-bottom: 1px dotted {{ $p }};
-    font-size: 7.5pt;
+    font-size: {{ $totFont }}pt;
+    font-weight: {{ $totWeight }};
     color: #0f172a;
     line-height: 1.45;
 }
@@ -84,6 +91,7 @@
     border-bottom: 0.8px solid {{ $p }};
     padding: 5px 6px;
     font-size: {{ $tblFont }}pt;
+    font-weight: {{ $tblWeight }};
     color: #0f172a;
     vertical-align: middle;
 }
@@ -92,15 +100,15 @@
 }
 .carnet-grid tr.carnet-total-row td {
     border-top: 1.8px solid {{ $p }};
-    font-weight: 900;
-    font-size: 9.5pt;
+    font-weight: {{ $totStrongWeight }};
+    font-size: {{ round($totFont + 1.0, 1) }}pt;
     color: {{ $p }};
     background-color: {{ $bg }};
     padding: 6px 6px;
 }
 .carnet-sig-label {
-    font-size: 8pt;
-    font-weight: bold;
+    font-size: {{ $sigFont }}pt;
+    font-weight: {{ $sigWeight }};
     color: {{ $p }};
     text-transform: uppercase;
     text-decoration: underline;

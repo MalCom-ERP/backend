@@ -266,14 +266,34 @@ class SuperAdminController extends Controller
         $request->validate([
             'nom' => 'required|string|max:255',
             'adresse' => 'required|string|max:255',
-            'telephone' => 'required|string|max:20',
+            'telephone' => 'required|string|max:40',
+            'email' => 'nullable|email|max:255',
             'nom_admin' => 'required|string|max:255',
             'email_admin' => 'required|email|unique:users,email',
             'password_admin' => 'required|string|min:6',
             'nature_id' => 'required|exists:natures,id',
+            'type_etablissement' => 'nullable|in:boutique,entrepot,hybride',
+            'boutique_limit' => 'nullable|integer|min:1|max:500',
+            'format_facture' => 'nullable|in:A4,A5,80mm',
+            'modele_facture' => 'nullable|in:default,carnet_uemoa,corporate_bandeau,minimal_swiss,industriel_grille,prestige_or,dima_distribution',
+            'devise' => 'nullable|string|max:16',
+            'numero_nif' => 'nullable|string|max:80',
+            'numero_rccm' => 'nullable|string|max:120',
+            'compte_bancaire' => 'nullable|string|max:180',
+            'couleur_principale' => 'nullable|string|max:20',
+            'couleur_secondaire' => 'nullable|string|max:20',
+            'description_facture' => 'nullable|string|max:500',
+            'footer_facture' => 'nullable|string|max:1000',
+            'logo' => 'nullable|image|max:3072',
         ]);
 
-        $boutique = DB::transaction(function () use ($request) {
+        $logoUrl = null;
+        if ($request->hasFile('logo')) {
+            $path = $request->file('logo')->store('logos', 'public');
+            $logoUrl = '/storage/' . ltrim($path, '/');
+        }
+
+        $boutique = DB::transaction(function () use ($request, $logoUrl) {
             $user = User::create([
                 'name' => $request->nom_admin,
                 'email' => $request->email_admin,
@@ -281,17 +301,29 @@ class SuperAdminController extends Controller
                 'role' => 'admin',
                 'boutique_id' => null,
                 'is_active' => true,
-                'boutique_limit' => 2,
+                'boutique_limit' => max(1, (int) ($request->input('boutique_limit') ?: 2)),
             ]);
 
             $boutique = Boutique::create([
                 'nom' => $request->nom,
                 'adresse' => $request->adresse,
                 'telephone' => $request->telephone,
+                'email' => $request->filled('email') ? $request->email : $request->email_admin,
                 'is_active' => true,
                 'user_id' => $user->id,
-                'email' => $request->email_admin,
                 'nature_id' => $request->nature_id,
+                'type_etablissement' => $request->input('type_etablissement') ?: 'boutique',
+                'format_facture' => $request->input('format_facture') ?: 'A4',
+                'modele_facture' => $request->input('modele_facture') ?: 'default',
+                'devise' => trim((string) ($request->input('devise') ?: 'FCFA')) ?: 'FCFA',
+                'numero_nif' => $request->filled('numero_nif') ? trim((string) $request->numero_nif) : null,
+                'numero_rccm' => $request->filled('numero_rccm') ? trim((string) $request->numero_rccm) : null,
+                'compte_bancaire' => $request->filled('compte_bancaire') ? trim((string) $request->compte_bancaire) : null,
+                'couleur_principale' => $request->filled('couleur_principale') ? trim((string) $request->couleur_principale) : '#6b3afd',
+                'couleur_secondaire' => $request->filled('couleur_secondaire') ? trim((string) $request->couleur_secondaire) : '#10b981',
+                'description_facture' => $request->filled('description_facture') ? trim((string) $request->description_facture) : null,
+                'footer_facture' => $request->filled('footer_facture') ? trim((string) $request->footer_facture) : null,
+                'logo' => $logoUrl,
             ]);
 
             $user->boutique_id = $boutique->id;

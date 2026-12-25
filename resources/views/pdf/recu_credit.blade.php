@@ -3,8 +3,12 @@
 @section('title', 'Reçu de Crédit N° ' . str_pad($vente->id, 6, '0', STR_PAD_LEFT))
 
 @section('fixed_footer')
+    @php
+        $docTheme = $docTheme ?? \App\Support\DocumentTheme::fromBoutique($boutique ?? null);
+        $notesFooter = !empty($docTheme['footer_facture']) ? $docTheme['footer_facture'] : ($boutique->footer_recu ?? 'Reçu officiel de suivi de compte client • Document certifié MalCom Cloud v2.0');
+    @endphp
     @include('pdf.partials.footer', [
-        'extraNote' => 'Reçu officiel de suivi de compte client • Document certifié MalCom Cloud v2.0'
+        'extraNote' => $notesFooter
     ])
 @endsection
 
@@ -14,8 +18,59 @@
         $activeModele = $docTheme['modele'] ?? 'default';
         $crdNum = 'CRD-' . \Carbon\Carbon::parse($vente->date_vente)->format('Y') . '-' . str_pad($vente->id, 5, '0', STR_PAD_LEFT);
         $party = \App\Support\DocumentTheme::resolvePartyVisibility($vente->client ?? null);
+        $desigWeight = !empty($docTheme['designation_en_gras']) ? '700' : '400';
+        $tblWeight = !empty($docTheme['tableau_en_gras']) ? '700' : '400';
+        $totalPaidC = max(0, (float) $vente->montant_total - (float) ($vente->montant_restant ?? 0));
+        $notesBas = !empty($docTheme['conditions_vente']) ? $docTheme['conditions_vente'] : ($boutique->footer_recu ?? '');
+        $paymentsList = $paiements ?? ($vente->paiementsCredit ?? collect());
+        $dimaCreditPayments = [];
+        if (($vente->montant_avance ?? 0) > 0) {
+            $dimaCreditPayments[] = [
+                'date' => \Carbon\Carbon::parse($vente->date_vente)->format('d/m/Y'),
+                'mode' => 'AVANCE INITIALE',
+                'note' => 'Acompte versé à la vente',
+                'amount' => (float) $vente->montant_avance,
+            ];
+        }
+        foreach ($paymentsList as $cpRow) {
+            $dimaCreditPayments[] = [
+                'date' => \Carbon\Carbon::parse($cpRow->date_paiement)->format('d/m/Y H:i'),
+                'mode' => (string) ($cpRow->mode_paiement ?? 'Espèces'),
+                'note' => (string) ($cpRow->notes ?: 'Versement régulier'),
+                'amount' => (float) ($cpRow->montant ?? 0),
+            ];
+        }
     @endphp
-    @if($activeModele === 'carnet_uemoa')
+    @if($activeModele === 'dima_distribution')
+        @php
+            $dimaItems = [];
+            foreach ($vente->detailVentes as $det) {
+                $dimaItems[] = [
+                    'ref' => $det->reference_libre ?: ($det->produit ? ($det->produit->reference ?: '#' . str_pad((string) $det->produit->id, 4, '0', STR_PAD_LEFT)) : '#' . str_pad((string) $det->id, 4, '0', STR_PAD_LEFT)),
+                    'label' => $det->designation ?: ($det->produit?->nom ?? 'Article'),
+                    'sub' => '',
+                    'qty' => $det->quantite,
+                    'unit_price' => $det->prix_unitaire,
+                    'total' => $det->montant_total,
+                ];
+            }
+        @endphp
+        @include('pdf.partials.dima_distribution', [
+            'docTitle' => 'FACTURE / CRÉDIT N°',
+            'docNumber' => $crdNum,
+            'docDateRaw' => $vente->date_vente,
+            'client' => $vente->client,
+            'items' => $dimaItems,
+            'subTotal' => (float) $vente->montant_total + (float) ($vente->remise ?? 0),
+            'remise' => (float) ($vente->remise ?? 0),
+            'totalMontant' => (float) $vente->montant_total,
+            'totalPaid' => $totalPaidC,
+            'totalRestant' => (float) ($vente->montant_restant ?? 0),
+            'totalLabel' => 'TOTAL FACTURE',
+            'creditPayments' => $dimaCreditPayments,
+            'notesText' => $notesBas,
+        ])
+    @elseif($activeModele === 'carnet_uemoa')
         @php
             $carnetItems = [];
             foreach ($vente->detailVentes as $det) {
@@ -27,7 +82,6 @@
                     'total' => $det->montant_total,
                 ];
             }
-            $totalPaidC = max(0, (float) $vente->montant_total - (float) ($vente->montant_restant ?? 0));
         @endphp
         @include('pdf.partials.carnet_commercial', [
             'carnetTitle' => 'REÇU CRÉDIT N°',
@@ -112,17 +166,17 @@
                         {{ $detail->reference_libre ?: ($detail->produit ? '#' . str_pad($detail->produit->reference ?? $detail->produit->id, 4, '0', STR_PAD_LEFT) : '#' . str_pad((string) $detail->id, 4, '0', STR_PAD_LEFT)) }}
                     </td>
                     <td>
-                        <div style="font-weight: 700; color: #0f172a; text-transform: uppercase;">
+                        <div style="font-weight: {{ $desigWeight }}; color: #0f172a; text-transform: uppercase;">
                             {{ $detail->designation ?: ($detail->produit?->nom ?? 'Article') }}
                         </div>
                     </td>
-                    <td style="text-align: center; font-weight: 700; color: #0f172a;">
+                    <td style="text-align: center; font-weight: {{ $tblWeight }}; color: #0f172a;">
                         {{ $detail->quantite }}
                     </td>
-                    <td style="text-align: right; color: #475569;">
+                    <td style="text-align: right; font-weight: {{ $tblWeight }}; color: #475569;">
                         {{ number_format($detail->prix_unitaire, 0, ',', ' ') }}
                     </td>
-                    <td style="text-align: right; font-weight: 700; color: #0f172a;">
+                    <td style="text-align: right; font-weight: {{ $tblWeight }}; color: #0f172a;">
                         {{ number_format($detail->montant_total, 0, ',', ' ') }}
                     </td>
                 </tr>

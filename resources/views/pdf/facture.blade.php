@@ -25,6 +25,7 @@
         $party = \App\Support\DocumentTheme::resolvePartyVisibility($vente->client ?? null);
         $notesBas = !empty($docTheme['conditions_vente']) ? $docTheme['conditions_vente'] : ($boutique->footer_facture ?? '');
         $desigWeight = !empty($docTheme['designation_en_gras']) ? '700' : '400';
+        $tblWeight = !empty($docTheme['tableau_en_gras']) ? '700' : '400';
     @endphp
 
     @if($activeModele === 'dima_distribution')
@@ -253,7 +254,7 @@
                             </div>
                         @endif
                     </td>
-                    <td style="text-align: center; font-weight: 700; color: #0f172a;">
+                    <td style="text-align: center; font-weight: {{ $tblWeight }}; color: #0f172a;">
                         @php
                             $qCond = (int)($detail->quantite_conditionnement ?? $detail->produit?->quantite_conditionnement ?? 1);
                             $uCond = $detail->produit?->unite_conditionnement;
@@ -268,10 +269,10 @@
                             </div>
                         @endif
                     </td>
-                    <td style="text-align: right; color: #475569;">
+                    <td style="text-align: right; font-weight: {{ $tblWeight }}; color: #475569;">
                         {{ number_format($detail->prix_unitaire, 0, ',', ' ') }}
                     </td>
-                    <td style="text-align: right; font-weight: 700; color: #0f172a;">
+                    <td style="text-align: right; font-weight: {{ $tblWeight }}; color: #0f172a;">
                         {{ number_format($detail->montant_total, 0, ',', ' ') }}
                     </td>
                 </tr>

@@ -10,6 +10,10 @@
     $heroAmount = $heroAmount ?? null;
     $heroAmountLabel = $heroAmountLabel ?? 'NET À PAYER';
     $hideHeaderMeta = $hideHeaderMeta ?? false;
+    $enteteFont = (float) ($docTheme['taille_police_entete'] ?? 8.0);
+    $enteteTitleFont = round($enteteFont * 1.7, 1);
+    $enteteWeight = !empty($docTheme['entete_en_gras']) ? '700' : '400';
+    $enteteTitleWeight = !empty($docTheme['entete_en_gras']) ? '900' : '600';
 @endphp
 
 @if($m === 'carnet_uemoa')
@@ -24,18 +28,18 @@
                     @endif
                 </td>
                 <td style="width: 76%; vertical-align: middle; text-align: center;">
-                    <div style="font-size: 15pt; font-weight: 900; color: {{ $p }}; text-transform: uppercase; letter-spacing: 0.6px; line-height: 1.1;">
+                    <div style="font-size: {{ $enteteTitleFont }}pt; font-weight: {{ $enteteTitleWeight }}; color: {{ $p }}; text-transform: uppercase; letter-spacing: 0.6px; line-height: 1.1;">
                         {{ $docTheme['nom'] }}
                     </div>
                     @if($subtitleText !== '')
-                        <div style="font-size: 7.5pt; font-weight: 700; color: {{ $p }}; text-transform: uppercase; margin-top: 2px; line-height: 1.25;">
+                        <div style="font-size: {{ $enteteFont }}pt; font-weight: {{ $enteteWeight }}; color: {{ $p }}; text-transform: uppercase; margin-top: 2px; line-height: 1.25;">
                             {{ $subtitleText }}
                         </div>
                     @endif
                     @if($adresseLine !== '')
-                        <div style="font-size: 7.2pt; color: {{ $p }}; margin-top: 2px;">{{ $adresseLine }}</div>
+                        <div style="font-size: {{ $enteteFont }}pt; font-weight: {{ $enteteWeight }}; color: {{ $p }}; margin-top: 2px;">{{ $adresseLine }}</div>
                     @endif
-                    <div style="font-size: 7.2pt; color: {{ $p }};">
+                    <div style="font-size: {{ $enteteFont }}pt; font-weight: {{ $enteteWeight }}; color: {{ $p }};">
                         @if($telDisplay !== '') Tél. : {{ $telDisplay }} @endif
                         @if(!empty($docTheme['ville_pays'])) &nbsp;—&nbsp; {{ $docTheme['ville_pays'] }} @endif
                     </div>
@@ -72,13 +76,13 @@
                         <img src="{{ $docTheme['logo'] }}" style="max-height: 36px; max-width: 130px; object-fit: contain;">
                     </div>
                 @endif
-                <div style="font-size: 14pt; font-weight: 900; color: #ffffff; text-transform: uppercase; letter-spacing: 0.5px;">
+                <div style="font-size: {{ $enteteTitleFont }}pt; font-weight: {{ $enteteTitleWeight }}; color: #ffffff; text-transform: uppercase; letter-spacing: 0.5px;">
                     {{ $docTheme['nom'] }}
                 </div>
-                <div style="font-size: 7pt; color: #e2e8f0; text-transform: uppercase; letter-spacing: 0.7px; margin-top: 2px;">
+                <div style="font-size: {{ $enteteFont }}pt; font-weight: {{ $enteteWeight }}; color: #e2e8f0; text-transform: uppercase; letter-spacing: 0.7px; margin-top: 2px;">
                     {{ $subtitleText }}
                 </div>
-                <div style="font-size: 6.9pt; color: #e2e8f0; margin-top: 3px; line-height: 1.35;">
+                <div style="font-size: {{ $enteteFont }}pt; font-weight: {{ $enteteWeight }}; color: #e2e8f0; margin-top: 3px; line-height: 1.35;">
                     @if($adresseLine !== '') {{ $adresseLine }}<br> @endif
                     @if($telDisplay !== '') Tél : {{ $telDisplay }} @endif
                     @if(!empty($docTheme['email'])) &nbsp;|&nbsp; {{ $docTheme['email'] }} @endif
@@ -126,13 +130,13 @@
                         <img src="{{ $docTheme['logo'] }}" style="max-height: 36px; max-width: 130px; object-fit: contain;">
                     </div>
                 @endif
-                <div style="font-size: 13.5pt; font-weight: 900; color: {{ $p }}; letter-spacing: 0.2px; text-transform: uppercase;">
+                <div style="font-size: {{ $enteteTitleFont }}pt; font-weight: {{ $enteteTitleWeight }}; color: {{ $p }}; letter-spacing: 0.2px; text-transform: uppercase;">
                     {{ $docTheme['nom'] }}
                 </div>
-                <div style="font-size: 6.4pt; color: {{ $s }}; text-transform: uppercase; letter-spacing: 1.3px; margin-top: 2px; font-weight: bold;">
+                <div style="font-size: {{ round(max(6.0, $enteteFont - 0.8), 1) }}pt; font-weight: {{ $enteteWeight }}; color: {{ $s }}; text-transform: uppercase; letter-spacing: 1.3px; margin-top: 2px;">
                     {{ $subtitleText }}
                 </div>
-                <div style="font-size: 6.9pt; color: #71717a; margin-top: 4px; line-height: 1.35;">
+                <div style="font-size: {{ $enteteFont }}pt; font-weight: {{ $enteteWeight }}; color: #71717a; margin-top: 4px; line-height: 1.35;">
                     @if($adresseLine !== '') {{ $adresseLine }}<br> @endif
                     @if($telDisplay !== '') {{ $telDisplay }} @endif
                     @if(!empty($docTheme['email'])) · {{ $docTheme['email'] }} @endif
@@ -177,9 +181,9 @@
                             @endif
                         </td>
                         <td style="width: 78%; vertical-align: middle;">
-                            <div style="font-size: 13pt; font-weight: 900; color: {{ $p }}; text-transform: uppercase; line-height: 1.15;">{{ $docTheme['nom'] }}</div>
-                            <div style="font-size: 6.8pt; color: {{ $s }}; font-weight: bold; text-transform: uppercase; margin-top: 2px;">{{ $subtitleText }}</div>
-                            <div style="font-size: 6.8pt; color: #475569; margin-top: 2px;">
+                            <div style="font-size: {{ $enteteTitleFont }}pt; font-weight: {{ $enteteTitleWeight }}; color: {{ $p }}; text-transform: uppercase; line-height: 1.15;">{{ $docTheme['nom'] }}</div>
+                            <div style="font-size: {{ $enteteFont }}pt; font-weight: {{ $enteteWeight }}; color: {{ $s }}; text-transform: uppercase; margin-top: 2px;">{{ $subtitleText }}</div>
+                            <div style="font-size: {{ $enteteFont }}pt; font-weight: {{ $enteteWeight }}; color: #475569; margin-top: 2px;">
                                 @if($adresseLine !== '') {{ $adresseLine }} @endif
                                 @if($telDisplay !== '') · Tél : {{ $telDisplay }} @endif
                             </div>
@@ -221,13 +225,13 @@
                 </span>
             </div>
         @endif
-        <div style="font-size: 16pt; font-weight: bold; color: {{ $p }}; text-transform: uppercase; letter-spacing: 2px;">
+        <div style="font-size: {{ $enteteTitleFont }}pt; font-weight: {{ $enteteTitleWeight }}; color: {{ $p }}; text-transform: uppercase; letter-spacing: 2px;">
             {{ $docTheme['nom'] }}
         </div>
-        <div style="font-size: 6.9pt; color: {{ $s }}; text-transform: uppercase; letter-spacing: 1.8px; margin-top: 2px;">
+        <div style="font-size: {{ $enteteFont }}pt; font-weight: {{ $enteteWeight }}; color: {{ $s }}; text-transform: uppercase; letter-spacing: 1.8px; margin-top: 2px;">
             {{ $subtitleText }}
         </div>
-        <div style="font-size: 6.9pt; color: #57534e; margin-top: 3px;">
+        <div style="font-size: {{ $enteteFont }}pt; font-weight: {{ $enteteWeight }}; color: #57534e; margin-top: 3px;">
             @if($adresseLine !== '') {{ $adresseLine }} @endif
             @if($telDisplay !== '') · Tél : {{ $telDisplay }} @endif
             @if(!empty($docTheme['email'])) · {{ $docTheme['email'] }} @endif
@@ -258,13 +262,13 @@
                         <img src="{{ $docTheme['logo'] }}" style="max-height: 44px; max-width: 150px; object-fit: contain;">
                     </div>
                 @endif
-                <div style="font-size: 14pt; font-weight: 900; color: {{ $p }}; text-transform: uppercase; letter-spacing: 0.5px;">
+                <div style="font-size: {{ $enteteTitleFont }}pt; font-weight: {{ $enteteTitleWeight }}; color: {{ $p }}; text-transform: uppercase; letter-spacing: 0.5px;">
                     {{ $docTheme['nom'] }}
                 </div>
-                <div style="font-size: 7.5pt; color: {{ $s }}; font-weight: bold; text-transform: uppercase; letter-spacing: 0.8px; margin-top: 2px;">
+                <div style="font-size: {{ $enteteFont }}pt; color: {{ $s }}; font-weight: {{ $enteteWeight }}; text-transform: uppercase; letter-spacing: 0.8px; margin-top: 2px;">
                     {{ $subtitleText }}
                 </div>
-                <div style="font-size: 7.5pt; color: #64748b; margin-top: 5px; line-height: 1.4;">
+                <div style="font-size: {{ $enteteFont }}pt; font-weight: {{ $enteteWeight }}; color: #64748b; margin-top: 5px; line-height: 1.4;">
                     @if($adresseLine !== '') <div>{{ $adresseLine }}</div> @endif
                     <div>Tél : {{ $telDisplay !== '' ? $telDisplay : '+223 00 00 00 00' }} @if(!empty($docTheme['email'])) | Email : {{ $docTheme['email'] }} @endif</div>
                     @if(!empty($docTheme['nif']) || !empty($docTheme['rccm']) || !empty($docTheme['compte_bancaire']))

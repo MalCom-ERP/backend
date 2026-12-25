@@ -11,6 +11,10 @@
     $docMetaRows = $docMetaRows ?? [];
     $adresseLine = trim(implode(' · ', array_filter([$docTheme['adresse'] ?? '', $docTheme['complement_adresse'] ?? ''])));
     $telDisplay = $docTheme['telephones_display'] ?? '';
+    $clientFont = (float) ($docTheme['taille_police_client'] ?? 8.0);
+    $clientNameFont = round($clientFont * 1.2, 1);
+    $clientWeight = !empty($docTheme['client_en_gras']) ? '700' : '400';
+    $clientNameWeight = !empty($docTheme['client_en_gras']) ? '900' : '400';
 @endphp
 
 @if($m === 'corporate_bandeau')
@@ -21,10 +25,10 @@
                 <div style="font-size: 6.5pt; font-weight: bold; color: {{ $s }}; text-transform: uppercase; letter-spacing: 0.7px; margin-bottom: 3px;">
                     {{ $partyTitle }}
                 </div>
-                <div style="font-size: 9.5pt; font-weight: 900; color: {{ $p }}; text-transform: uppercase;">
+                <div style="font-size: {{ $clientNameFont }}pt; font-weight: {{ $clientNameWeight }}; color: {{ $p }}; text-transform: uppercase;">
                     {{ $partyName }}
                 </div>
-                <div style="font-size: 7.4pt; color: #334155; margin-top: 3px; line-height: 1.4;">
+                <div style="font-size: {{ $clientFont }}pt; font-weight: {{ $clientWeight }}; color: #334155; margin-top: 3px; line-height: 1.4;">
                     @foreach($partyLines as $line)
                         <div>{!! $line !!}</div>
                     @endforeach
@@ -85,10 +89,10 @@
                 <div style="font-size: 6.2pt; font-weight: bold; color: {{ $s }}; text-transform: uppercase; letter-spacing: 1.2px; margin-bottom: 4px;">
                     DESTINATAIRE / {{ $partyTitle }}
                 </div>
-                <div style="font-size: 10.5pt; font-weight: 900; color: {{ $p }}; text-transform: uppercase; line-height: 1.2;">
+                <div style="font-size: {{ $clientNameFont }}pt; font-weight: {{ $clientNameWeight }}; color: {{ $p }}; text-transform: uppercase; line-height: 1.2;">
                     {{ $partyName }}
                 </div>
-                <div style="font-size: 7.5pt; color: #52525b; margin-top: 4px; line-height: 1.45;">
+                <div style="font-size: {{ $clientFont }}pt; font-weight: {{ $clientWeight }}; color: #52525b; margin-top: 4px; line-height: 1.45;">
                     @foreach($partyLines as $line)
                         <div>{!! $line !!}</div>
                     @endforeach
@@ -119,10 +123,10 @@
                 <div style="font-size: 6.4pt; font-weight: 900; color: {{ $s }}; text-transform: uppercase; letter-spacing: 0.6px; border-bottom: 1px solid {{ $p }}; padding-bottom: 2px; margin-bottom: 4px;">
                     {{ $partyTitle }}
                 </div>
-                <div style="font-size: 9.5pt; font-weight: 900; color: {{ $p }}; text-transform: uppercase;">
+                <div style="font-size: {{ $clientNameFont }}pt; font-weight: {{ $clientNameWeight }}; color: {{ $p }}; text-transform: uppercase;">
                     {{ $partyName }}
                 </div>
-                <div style="font-size: 7.3pt; color: #334155; margin-top: 2px; line-height: 1.38;">
+                <div style="font-size: {{ $clientFont }}pt; font-weight: {{ $clientWeight }}; color: #334155; margin-top: 2px; line-height: 1.38;">
                     @foreach($partyLines as $line)
                         <div>{!! $line !!}</div>
                     @endforeach
@@ -161,10 +165,10 @@
                 <div style="font-size: 6.4pt; font-weight: bold; color: {{ $s }}; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 3px;">
                     {{ $partyTitle }}
                 </div>
-                <div style="font-size: 9.8pt; font-weight: bold; color: {{ $p }}; text-transform: uppercase;">
+                <div style="font-size: {{ $clientNameFont }}pt; font-weight: {{ $clientNameWeight }}; color: {{ $p }}; text-transform: uppercase;">
                     {{ $partyName }}
                 </div>
-                <div style="font-size: 7.3pt; color: #57534e; margin-top: 3px; line-height: 1.4;">
+                <div style="font-size: {{ $clientFont }}pt; font-weight: {{ $clientWeight }}; color: #57534e; margin-top: 3px; line-height: 1.4;">
                     @foreach($partyLines as $line)
                         <div>{!! $line !!}</div>
                     @endforeach
@@ -195,10 +199,10 @@
             <td style="width: 48%; padding-right: 15px;">
                 <div class="info-card">
                     <div class="info-card-title">{{ $partyTitle }}</div>
-                    <div style="font-size: 9.5pt; font-weight: 800; color: #0f172a; text-transform: uppercase; margin-top: 4px;">
+                    <div style="font-size: {{ $clientNameFont }}pt; font-weight: {{ $clientNameWeight }}; color: #0f172a; text-transform: uppercase; margin-top: 4px;">
                         {{ $partyName }}
                     </div>
-                    <div style="font-size: 7.5pt; color: #475569; margin-top: 3px; line-height: 1.35;">
+                    <div style="font-size: {{ $clientFont }}pt; font-weight: {{ $clientWeight }}; color: #475569; margin-top: 3px; line-height: 1.35;">
                         @foreach($partyLines as $line)
                             <div>{!! $line !!}</div>
                         @endforeach

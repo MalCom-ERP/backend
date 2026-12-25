@@ -152,7 +152,11 @@ class FactureController extends Controller
                     'afficher_lignes_vides', 'nb_lignes_carnet',
                     'libelle_signature_client', 'libelle_signature_boutique',
                     'conditions_vente', 'footer_facture', 'ville_pays',
-                    'taille_police_tableau', 'taille_police_generale', 'designation_en_gras',
+                    'taille_police_entete', 'entete_en_gras',
+                    'taille_police_client', 'client_en_gras',
+                    'taille_police_tableau', 'taille_police_generale', 'designation_en_gras', 'tableau_en_gras',
+                    'taille_police_totaux', 'totaux_en_gras',
+                    'taille_police_signatures', 'signatures_en_gras',
                 ];
                 $sharedConfig = array_intersect_key($mergedConfig, array_flip($sharedConfigKeys));
                 foreach (Boutique::whereIn('id', $otherIds)->get() as $other) {

@@ -21,7 +21,10 @@
         $blNum = 'BL-' . \Carbon\Carbon::parse($vente->date_vente)->format('Y') . '-' . str_pad((string) $vente->id, 5, '0', STR_PAD_LEFT);
         $tblFont = (float) ($docTheme['taille_police_tableau'] ?? 8.2);
         $tblHeadFont = round(max(6.0, $tblFont - 0.6), 1);
+        $tblWeight = !empty($docTheme['tableau_en_gras']) ? '700' : '400';
         $desigWeight = !empty($docTheme['designation_en_gras']) ? '700' : '400';
+        $sigFont = (float) ($docTheme['taille_police_signatures'] ?? 8.0);
+        $sigWeight = !empty($docTheme['signatures_en_gras']) ? '700' : '400';
         $factureLinkedId = optional($vente->factureVentes?->first())->facture_id ?: $vente->id;
         $refFacture = str_pad((string) $factureLinkedId, 6, '0', STR_PAD_LEFT);
         $dateLiv = \Carbon\Carbon::parse($vente->date_vente)->format('d/m/Y');
@@ -194,10 +197,10 @@
                     if ((int) ($detail->garantie_mois ?? 0) > 0) { $subs[] = 'Garantie: ' . $detail->garantie_mois . ' mois'; }
                 @endphp
                 <tr @if($activeModele === 'corporate_bandeau' && $bIndex % 2 === 0) style="background-color: {{ $bg }};" @endif>
-                    <td style="border: {{ $tdBorder }}; padding: 7px 6px; text-align: center; font-size: {{ $tblFont }}pt; font-weight: 600; color: #0f172a;">
+                    <td style="border: {{ $tdBorder }}; padding: 7px 6px; text-align: center; font-size: {{ $tblFont }}pt; font-weight: {{ $tblWeight }}; color: #0f172a;">
                         {{ $bIndex++ }}
                     </td>
-                    <td style="border: {{ $tdBorder }}; padding: 7px 6px; text-align: center; font-size: {{ $tblFont }}pt; font-weight: 700; color: #0f172a;">
+                    <td style="border: {{ $tdBorder }}; padding: 7px 6px; text-align: center; font-size: {{ $tblFont }}pt; font-weight: {{ $tblWeight }}; color: #0f172a;">
                         {{ $qtyDisplay }}@if($showUnit) <span style="font-size: 6.5pt; color: #64748b; font-weight: 600;">{{ $uBase }}</span>@endif
                     </td>
                     <td style="border: {{ $tdBorder }}; padding: 7px 8px; text-align: left; font-size: {{ $tblFont }}pt; color: #0f172a;">
@@ -240,18 +243,18 @@
         <table style="width: 100%; border-collapse: collapse; border: {{ $outerBorder }}; margin-top: 8px;">
             <tr>
                 <td style="width: 50%; border-right: {{ $outerBorder }}; @if($activeModele === 'corporate_bandeau') border-top: 2.5px solid {{ $p }}; @elseif($activeModele === 'prestige_or') border-top: 2px solid {{ $s }}; @endif padding: 8px 10px; vertical-align: top;">
-                    <div style="font-size: 8pt; font-weight: 900; color: {{ $activeModele === 'default' ? $blColor : $p }}; text-transform: uppercase; letter-spacing: 0.4px;">
+                    <div style="font-size: {{ $sigFont }}pt; font-weight: {{ $sigWeight }}; color: {{ $activeModele === 'default' ? $blColor : $p }}; text-transform: uppercase; letter-spacing: 0.4px;">
                         {{ $sigLeftLabel }}
                     </div>
                     <div style="height: {{ $sigHeight }};">&nbsp;</div>
-                    <div style="font-size: 7.2pt; color: #475569;">Signature et cachet</div>
+                    <div style="font-size: {{ round(max(6.0, $sigFont - 0.6), 1) }}pt; color: #475569;">Signature et cachet</div>
                 </td>
                 <td style="width: 50%; @if($activeModele === 'corporate_bandeau') border-top: 2.5px solid {{ $s }}; @elseif($activeModele === 'prestige_or') border-top: 2px solid {{ $s }}; @endif padding: 8px 10px; vertical-align: top;">
-                    <div style="font-size: 8pt; font-weight: 900; color: {{ $activeModele === 'default' ? $blColor : ($activeModele === 'corporate_bandeau' ? $s : $p) }}; text-transform: uppercase; letter-spacing: 0.4px;">
+                    <div style="font-size: {{ $sigFont }}pt; font-weight: {{ $sigWeight }}; color: {{ $activeModele === 'default' ? $blColor : ($activeModele === 'corporate_bandeau' ? $s : $p) }}; text-transform: uppercase; letter-spacing: 0.4px;">
                         {{ $sigRightLabel }}
                     </div>
                     <div style="height: {{ $sigHeight }};">&nbsp;</div>
-                    <div style="font-size: 7.2pt; color: #475569;">Signature et cachet</div>
+                    <div style="font-size: {{ round(max(6.0, $sigFont - 0.6), 1) }}pt; color: #475569;">Signature et cachet</div>
                 </td>
             </tr>
         </table>

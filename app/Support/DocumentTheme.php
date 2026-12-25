@@ -311,10 +311,33 @@ class DocumentTheme
                 : "Les marchandises vendues ne sont ni reprises ni échangées après 48h. Propriété des biens réservée jusqu'au complet encaissement.");
         $footerFacture = $rawFooter !== '' ? $rawFooter : $conditionsVente;
 
-        $taillePoliceTableau = round(max(6.0, min(12.0, (float) ($config['taille_police_tableau'] ?? 8.0))), 1);
+        $taillePoliceEntete = round(max(6.5, min(16.0, (float) ($config['taille_police_entete'] ?? 8.0))), 1);
+        $enteteEnGras = array_key_exists('entete_en_gras', $config)
+            ? (bool) $config['entete_en_gras']
+            : false;
+
+        $taillePoliceClient = round(max(6.5, min(14.0, (float) ($config['taille_police_client'] ?? 8.0))), 1);
+        $clientEnGras = array_key_exists('client_en_gras', $config)
+            ? (bool) $config['client_en_gras']
+            : true;
+
+        $taillePoliceTableau = round(max(6.0, min(13.0, (float) ($config['taille_police_tableau'] ?? 8.0))), 1);
         $taillePoliceGenerale = round(max(7.0, min(12.0, (float) ($config['taille_police_generale'] ?? 8.5))), 1);
         $designationEnGras = array_key_exists('designation_en_gras', $config)
             ? (bool) $config['designation_en_gras']
+            : true;
+        $tableauEnGras = array_key_exists('tableau_en_gras', $config)
+            ? (bool) $config['tableau_en_gras']
+            : false;
+
+        $taillePoliceTotaux = round(max(6.5, min(14.0, (float) ($config['taille_police_totaux'] ?? 8.5))), 1);
+        $totauxEnGras = array_key_exists('totaux_en_gras', $config)
+            ? (bool) $config['totaux_en_gras']
+            : true;
+
+        $taillePoliceSignatures = round(max(6.0, min(13.0, (float) ($config['taille_police_signatures'] ?? 7.5))), 1);
+        $signaturesEnGras = array_key_exists('signatures_en_gras', $config)
+            ? (bool) $config['signatures_en_gras']
             : true;
 
         $afficherMontantLettres = array_key_exists('afficher_montant_lettres', $config)
@@ -368,9 +391,18 @@ class DocumentTheme
             'format' => $format === '80MM' ? '80mm' : $format,
             'conditions_vente' => $conditionsVente,
             'footer_facture' => $footerFacture,
+            'taille_police_entete' => $taillePoliceEntete,
+            'entete_en_gras' => $enteteEnGras,
+            'taille_police_client' => $taillePoliceClient,
+            'client_en_gras' => $clientEnGras,
             'taille_police_tableau' => $taillePoliceTableau,
             'taille_police_generale' => $taillePoliceGenerale,
             'designation_en_gras' => $designationEnGras,
+            'tableau_en_gras' => $tableauEnGras,
+            'taille_police_totaux' => $taillePoliceTotaux,
+            'totaux_en_gras' => $totauxEnGras,
+            'taille_police_signatures' => $taillePoliceSignatures,
+            'signatures_en_gras' => $signaturesEnGras,
             'afficher_montant_lettres' => $afficherMontantLettres,
             'afficher_lignes_vides' => $afficherLignesVides,
             'nb_lignes_carnet' => $nbLignesCarnet,
