@@ -329,15 +329,26 @@
         </section>
     @endif
 
-    {{-- Zone sensible : suppression --}}
-    <div class="flex justify-end">
-        <form method="POST" action="{{ route('admin.boutiques.destroy', $boutique) }}"
-            onsubmit="return confirmSubmit(event, 'Supprimer {{ addslashes($boutique->nom) }} ?', 'Cette action est définitive.{{ !$isFiliale && $filiales->isNotEmpty() ? ' Supprimez d\'abord les filiales.' : '' }}', 'Supprimer')">
-            @csrf @method('DELETE')
-            <button type="submit" class="btn btn-soft-danger btn-sm">
-                <i class="bi bi-trash3"></i> Supprimer {{ $isFiliale ? 'cette filiale' : 'cette boutique' }}
+    {{-- Zone sensible : réinitialisation sélective/complète & suppression --}}
+    <div class="card card-pad border-rose-200/80 bg-rose-50/40 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div class="space-y-0.5">
+            <h2 class="text-sm font-extrabold text-rose-900"><i class="bi bi-exclamation-triangle-fill me-1.5 text-rose-600"></i>Zone sensible</h2>
+            <p class="text-xs text-rose-800/80">
+                Réinitialisez tout ou partie des données métier de cette boutique tout en conservant les comptes du personnel et les licences.
+            </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+            <button type="button" class="btn btn-soft-danger btn-sm" data-open="reset-data-dialog">
+                <i class="bi bi-arrow-counterclockwise"></i> Réinitialiser les données
             </button>
-        </form>
+            <form method="POST" action="{{ route('admin.boutiques.destroy', $boutique) }}"
+                onsubmit="return confirmSubmit(event, 'Supprimer {{ addslashes($boutique->nom) }} ?', 'Cette action est définitive.{{ !$isFiliale && $filiales->isNotEmpty() ? ' Supprimez d\'abord les filiales.' : '' }}', 'Supprimer')">
+                @csrf @method('DELETE')
+                <button type="submit" class="btn btn-danger btn-sm">
+                    <i class="bi bi-trash3"></i> Supprimer {{ $isFiliale ? 'cette filiale' : 'cette boutique' }}
+                </button>
+            </form>
+        </div>
     </div>
 </div>
 
@@ -459,6 +470,115 @@
         </div>
     </form>
 </dialog>
+
+<dialog id="reset-data-dialog" class="modal modal-lg" aria-labelledby="rd-title" closedby="any">
+    <div class="modal-head">
+        <div>
+            <h1 id="rd-title" class="text-base font-extrabold text-rose-700">
+                <i class="bi bi-arrow-counterclockwise me-1"></i> Réinitialiser les données — {{ $boutique->nom }}
+            </h1>
+            <p class="text-xs text-slate-500">Sélectionnez les sections à supprimer ou effectuez une réinitialisation complète.</p>
+        </div>
+        <form method="dialog"><button class="btn btn-ghost btn-sm" value="cancel" aria-label="Fermer"><i class="bi bi-x-lg"></i></button></form>
+    </div>
+    <form method="POST" action="{{ route('admin.boutiques.reset-data', $boutique) }}" class="flex min-h-0 flex-1 flex-col" id="reset-data-form">
+        @csrf
+        <div class="modal-body space-y-4">
+            <div class="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900">
+                <div class="font-extrabold mb-0.5"><i class="bi bi-shield-check me-1"></i> Toujours conservé :</div>
+                Comptes du personnel (utilisateurs), fiche boutique{{ !$isFiliale ? ' & filiales' : '' }}, licences, exercices et plan comptable SYSCOHADA.
+            </div>
+
+            @if (!$isFiliale && $filiales->isNotEmpty())
+                <div class="space-y-1.5">
+                    <div class="label">Périmètre concerné</div>
+                    <div class="grid gap-2 sm:grid-cols-2">
+                        <label class="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 cursor-pointer hover:border-brand-500">
+                            <input type="radio" name="scope" value="single" checked class="mt-0.5">
+                            <span class="text-xs">
+                                <strong class="block text-slate-900">Uniquement {{ $boutique->nom }}</strong>
+                                <span class="text-slate-500">Les filiales ne seront pas touchées.</span>
+                            </span>
+                        </label>
+                        <label class="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50/40 px-3 py-2.5 cursor-pointer hover:border-rose-500">
+                            <input type="radio" name="scope" value="group" class="mt-0.5">
+                            <span class="text-xs">
+                                <strong class="block text-rose-900">Principale + {{ $filiales->count() }} filiale(s)</strong>
+                                <span class="text-rose-700/80">Applique la purge à tout le réseau.</span>
+                            </span>
+                        </label>
+                    </div>
+                </div>
+            @endif
+
+            <div class="space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="label m-0">Sections à réinitialiser *</span>
+                    <div class="flex items-center gap-1.5">
+                        <button type="button" class="btn btn-ghost btn-sm text-xs" onclick="toggleAllResetSections(true)">
+                            <i class="bi bi-check2-all"></i> Tout sélectionner (complet)
+                        </button>
+                        <button type="button" class="btn btn-ghost btn-sm text-xs" onclick="toggleAllResetSections(false)">
+                            Tout désélectionner
+                        </button>
+                    </div>
+                </div>
+
+                <div class="grid gap-2 sm:grid-cols-2">
+                    @foreach ($resetSections as $secKey => $sec)
+                        <label class="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 cursor-pointer transition hover:border-rose-400">
+                            <input type="checkbox" name="sections[]" value="{{ $secKey }}" class="mt-0.5 reset-section-cb" onchange="updateResetSubmitState()">
+                            <span class="min-w-0 text-xs">
+                                <strong class="block text-slate-900">
+                                    <i class="bi {{ $sec['icon'] }} me-1 text-rose-600"></i>{{ $sec['label'] }}
+                                </strong>
+                                <span class="text-[11px] leading-snug text-slate-500">{{ $sec['desc'] }}</span>
+                            </span>
+                        </label>
+                    @endforeach
+                </div>
+            </div>
+
+            <div class="space-y-2.5 rounded-xl border border-rose-200 bg-rose-50/60 p-3.5">
+                <label class="flex items-start gap-2 text-xs font-semibold text-rose-900 cursor-pointer">
+                    <input type="checkbox" name="confirm_understood" value="1" id="rd-understood" class="mt-0.5" onchange="updateResetSubmitState()">
+                    <span>Je comprends que cette suppression est <strong>définitive et irréversible</strong> (pensez à télécharger un Dump SQL avant).</span>
+                </label>
+                <div>
+                    <label for="rd-confirm-text" class="label text-rose-900">Tapez <code>REINITIALISER</code> (ou le nom exact de la boutique) pour confirmer *</label>
+                    <input id="rd-confirm-text" type="text" name="confirm_text" class="field border-rose-300 font-mono text-sm"
+                        placeholder="REINITIALISER" autocomplete="off" oninput="updateResetSubmitState()">
+                </div>
+            </div>
+        </div>
+        <div class="modal-foot">
+            <button type="button" class="btn btn-ghost" onclick="this.closest('dialog').close()">Annuler</button>
+            <button type="submit" id="rd-submit-btn" class="btn btn-danger" disabled>
+                <i class="bi bi-arrow-counterclockwise"></i> Lancer la réinitialisation
+            </button>
+        </div>
+    </form>
+</dialog>
+
+<script>
+    window.toggleAllResetSections = function(checked) {
+        document.querySelectorAll('#reset-data-form .reset-section-cb').forEach(cb => {
+            cb.checked = checked;
+        });
+        window.updateResetSubmitState();
+    };
+    window.updateResetSubmitState = function() {
+        const btn = document.getElementById('rd-submit-btn');
+        const understood = document.getElementById('rd-understood')?.checked;
+        const text = (document.getElementById('rd-confirm-text')?.value || '').trim().toUpperCase();
+        const shopName = @json(mb_strtoupper(trim((string) $boutique->nom), 'UTF-8'));
+        const checkedCount = document.querySelectorAll('#reset-data-form .reset-section-cb:checked').length;
+        const textOk = (text === 'REINITIALISER' || text === shopName);
+        if (btn) {
+            btn.disabled = !(understood && checkedCount > 0 && textOk);
+        }
+    };
+</script>
 
 @include('admin.partials.dialog-prolong')
 @endsection

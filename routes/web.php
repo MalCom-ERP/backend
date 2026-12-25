@@ -34,6 +34,7 @@ Route::middleware(['admin.noindex'])->group(function () {
             Route::post('/boutiques/{boutique}/superviser', [SuperAdminController::class, 'superviserBoutique'])->name('admin.boutiques.superviser');
             Route::post('/boutiques/{boutique}/filiales', [SuperAdminController::class, 'filialeStore'])->name('admin.boutiques.filiales.store');
             Route::post('/boutiques/{boutique}/toggle-status', [SuperAdminController::class, 'toggleBoutiqueStatus'])->name('admin.boutiques.toggle-status');
+            Route::post('/boutiques/{boutique}/reinitialiser-donnees', [SuperAdminController::class, 'boutiqueResetData'])->name('admin.boutiques.reset-data');
             Route::delete('/boutiques/{boutique}', [SuperAdminController::class, 'boutiqueDestroy'])->name('admin.boutiques.destroy');
 
             // Utilisateurs d'une boutique (gérés depuis la fiche boutique)

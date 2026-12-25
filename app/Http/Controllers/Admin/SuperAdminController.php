@@ -7,6 +7,7 @@ use App\Models\Boutique;
 use App\Models\Licence;
 use App\Models\Nature;
 use App\Models\User;
+use App\Services\BoutiqueCacheService;
 use App\Services\GoogleDriveBackupService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -16,6 +17,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 /**
@@ -252,9 +254,10 @@ class SuperAdminController extends Controller
 
         $state = $root->licenceState();
         $groupBoutiques = $isFiliale ? collect([$boutique]) : collect([$boutique])->concat($filiales);
+        $resetSections = $this->getResettableSections();
 
         return view('admin.boutiques.show', compact(
-            'boutique', 'isFiliale', 'root', 'filiales', 'users', 'owner', 'quota', 'state', 'groupBoutiques'
+            'boutique', 'isFiliale', 'root', 'filiales', 'users', 'owner', 'quota', 'state', 'groupBoutiques', 'resetSections'
         ));
     }
 
@@ -649,41 +652,488 @@ class SuperAdminController extends Controller
         $duree = (int) $request->duree_jours;
         $isUnlimited = $duree >= 90000;
 
+        // Rechercher la licence existante du réseau à prolonger sur place (sans créer de doublon)
+        $existingLicence = $root->licences()
+            ->where('statut', 'active')
+            ->orderByDesc('date_expiration')
+            ->orderByDesc('id')
+            ->first()
+            ?? $root->licences()
+                ->where('statut', 'expiree')
+                ->orderByDesc('date_expiration')
+                ->orderByDesc('id')
+                ->first()
+            ?? $root->licences()
+                ->where('statut', 'inutilisee')
+                ->orderByDesc('id')
+                ->first();
+
         if ($isUnlimited) {
             $newExpiration = null;
         } else {
-            $base = ($root->date_expiration_licence && Carbon::parse($root->date_expiration_licence)->isFuture())
-                ? Carbon::parse($root->date_expiration_licence)
-                : Carbon::now();
-            $newExpiration = $base->addDays($duree);
+            $candidates = [Carbon::now()];
+            if ($root->date_expiration_licence && Carbon::parse($root->date_expiration_licence)->isFuture()) {
+                $candidates[] = Carbon::parse($root->date_expiration_licence);
+            }
+            if ($existingLicence?->date_expiration && Carbon::parse($existingLicence->date_expiration)->isFuture()) {
+                $candidates[] = Carbon::parse($existingLicence->date_expiration);
+            }
+            $base = collect($candidates)->sortByDesc(fn (Carbon $c) => $c->getTimestamp())->first();
+            $newExpiration = $base->copy()->addDays($duree);
         }
 
-        DB::transaction(function () use ($root, $newExpiration, $duree, $request) {
+        $targetCle = null;
+        $createdNew = false;
+
+        DB::transaction(function () use ($root, $existingLicence, $newExpiration, $duree, $isUnlimited, $request, &$targetCle, &$createdNew) {
+            if ($existingLicence) {
+                $existingLicence->statut = 'active';
+                $existingLicence->date_activation = $existingLicence->date_activation ?: Carbon::now();
+                $existingLicence->date_expiration = $newExpiration;
+                $existingLicence->duree_jours = $isUnlimited ? $duree : ((int) $existingLicence->duree_jours + $duree);
+
+                if ($request->filled('note')) {
+                    $newNote = trim((string) $request->note);
+                    $existingNote = trim((string) ($existingLicence->note ?? ''));
+                    $combined = $existingNote !== '' ? "{$existingNote} | {$newNote}" : $newNote;
+                    $existingLicence->note = Str::limit($combined, 255, '');
+                }
+
+                $existingLicence->save();
+                $targetCle = $existingLicence->cle_licence;
+            } else {
+                $created = Licence::create([
+                    'boutique_id' => $root->id,
+                    'cle_licence' => Licence::generateKey(),
+                    'duree_jours' => $duree,
+                    'statut' => 'active',
+                    'date_activation' => Carbon::now(),
+                    'date_expiration' => $newExpiration,
+                    'created_by' => Auth::id(),
+                    'note' => $request->note ?: 'Activation initiale par le SuperAdmin',
+                ]);
+                $targetCle = $created->cle_licence;
+                $createdNew = true;
+            }
+
             $root->date_expiration_licence = $newExpiration;
             $root->is_active = true;
             $root->save();
             $root->syncLicenceToFiliales();
-
-            Licence::create([
-                'boutique_id' => $root->id,
-                'cle_licence' => Licence::generateKey(),
-                'duree_jours' => $duree,
-                'statut' => 'active',
-                'date_activation' => Carbon::now(),
-                'date_expiration' => $newExpiration,
-                'created_by' => Auth::id(),
-                'note' => $request->note ?: 'Prolongation directe par le SuperAdmin',
-            ]);
         });
 
         $filialesCount = $root->filiales()->count();
         $groupeMsg = $filialesCount > 0 ? " (et ses {$filialesCount} filiale(s))" : '';
+        $cleMsg = $targetCle ? " [clé {$targetCle}]" : '';
 
-        $msg = $isUnlimited
-            ? "« {$root->nom} »{$groupeMsg} est activé à vie."
-            : "« {$root->nom} »{$groupeMsg} est prolongé jusqu'au " . $newExpiration->format('d/m/Y') . " (+{$duree} jours).";
+        if ($isUnlimited) {
+            $msg = "« {$root->nom} »{$groupeMsg} est activé à vie{$cleMsg}" . ($createdNew ? '.' : ' (licence existante mise à jour).');
+        } else {
+            $msg = "« {$root->nom} »{$groupeMsg} est prolongé jusqu'au " . $newExpiration->format('d/m/Y') . " (+{$duree} jours){$cleMsg}" . ($createdNew ? '.' : ' — aucune nouvelle clé créée.');
+        }
 
         return back()->with('success', $msg);
+    }
+
+    /**
+     * Sections sélectionnables pour la réinitialisation des données d'une boutique.
+     * Les comptes personnels (users), boutiques, filiales, licences et le plan comptable sont toujours préservés.
+     */
+    private function getResettableSections(): array
+    {
+        return [
+            'ventes' => [
+                'label' => 'Ventes, Factures & Crédits',
+                'desc' => 'Ventes, détails, factures, pro-formas, paiements crédit et bons d\'enlèvement.',
+                'icon' => 'bi-receipt-cutoff',
+            ],
+            'depenses' => [
+                'label' => 'Dépenses & Clôtures de caisse',
+                'desc' => 'Toutes les dépenses enregistrées et les rapports journaliers (Tickets Z).',
+                'icon' => 'bi-wallet2',
+            ],
+            'clients' => [
+                'label' => 'Clients de la boutique',
+                'desc' => 'Fiches clients (hors ANONYME et hors clients liés à une autre boutique ou vente conservée).',
+                'icon' => 'bi-people',
+            ],
+            'produits_stocks' => [
+                'label' => 'Produits, Stocks & Inventaires',
+                'desc' => 'Stocks, lots, mouvements d\'inventaire, inventaires physiques, fournées, approvisionnements et produits exclusifs.',
+                'icon' => 'bi-box-seam',
+            ],
+            'categories' => [
+                'label' => 'Catégories de produits',
+                'desc' => 'Catégories de la boutique n\'ayant plus aucun produit rattaché.',
+                'icon' => 'bi-tags',
+            ],
+            'fournisseurs_achats' => [
+                'label' => 'Fournisseurs & Achats (401)',
+                'desc' => 'Fournisseurs, bons de commande d\'achat, lignes et règlements fournisseurs.',
+                'icon' => 'bi-truck',
+            ],
+            'transferts' => [
+                'label' => 'Transferts inter-dépôts',
+                'desc' => 'Transferts de stock émis ou reçus par le périmètre sélectionné.',
+                'icon' => 'bi-arrow-left-right',
+            ],
+            'comptabilite' => [
+                'label' => 'Écritures comptables & Paie',
+                'desc' => 'Écritures SYSCOHADA, immobilisations, dotations, salaires et audits (plan comptable conservé).',
+                'icon' => 'bi-journal-bookmark',
+            ],
+        ];
+    }
+
+    /**
+     * Réinitialise complètement ou sélectivement les données métier d'une boutique (ou de son groupe),
+     * en préservant strictement tous les comptes du personnel, licences, boutique(s) et plan comptable.
+     */
+    public function boutiqueResetData(Request $request, Boutique $boutique)
+    {
+        $validKeys = array_keys($this->getResettableSections());
+
+        $request->validate([
+            'sections' => 'required|array|min:1',
+            'sections.*' => 'required|string|in:' . implode(',', $validKeys),
+            'scope' => 'nullable|in:single,group',
+            'confirm_text' => 'required|string|max:255',
+            'confirm_understood' => 'accepted',
+        ], [
+            'sections.required' => 'Veuillez sélectionner au moins une section à réinitialiser.',
+            'sections.min' => 'Veuillez sélectionner au moins une section à réinitialiser.',
+            'confirm_understood.accepted' => 'Veuillez cocher la case de confirmation avant de poursuivre.',
+        ]);
+
+        $typed = mb_strtoupper(trim((string) $request->input('confirm_text')), 'UTF-8');
+        $expectedName = mb_strtoupper(trim((string) $boutique->nom), 'UTF-8');
+        if ($typed !== 'REINITIALISER' && $typed !== $expectedName) {
+            return back()->withErrors([
+                'confirm_text' => "Confirmation invalide. Tapez exactement « REINITIALISER » ou le nom de la boutique (« {$boutique->nom} »).",
+            ]);
+        }
+
+        $sections = array_values(array_unique($request->input('sections', [])));
+        $has = fn (string $key): bool => in_array($key, $sections, true);
+
+        $scope = ($request->input('scope') === 'group' && !$boutique->isFiliale()) ? 'group' : 'single';
+        $targetBoutiqueIds = $scope === 'group' ? $boutique->getGroupBoutiqueIds() : [$boutique->id];
+
+        $deletedCounts = [];
+        $track = function (string $table, int $count) use (&$deletedCounts): void {
+            if ($count > 0) {
+                $deletedCounts[$table] = ($deletedCounts[$table] ?? 0) + $count;
+            }
+        };
+
+        $deleteWhereIn = function (string $table, string $column, array $ids) use ($track): void {
+            if (empty($ids) || !Schema::hasTable($table) || !Schema::hasColumn($table, $column)) {
+                return;
+            }
+            $total = 0;
+            foreach (array_chunk(array_values(array_unique($ids)), 500) as $chunk) {
+                $total += DB::table($table)->whereIn($column, $chunk)->delete();
+            }
+            $track($table, $total);
+        };
+
+        DB::transaction(function () use ($targetBoutiqueIds, $has, $deleteWhereIn, $track) {
+            $venteIds = (Schema::hasTable('ventes') && Schema::hasColumn('ventes', 'boutique_id'))
+                ? DB::table('ventes')->whereIn('boutique_id', $targetBoutiqueIds)->pluck('id')->all()
+                : [];
+            $factureIds = (Schema::hasTable('factures') && Schema::hasColumn('factures', 'boutique_id'))
+                ? DB::table('factures')->whereIn('boutique_id', $targetBoutiqueIds)->pluck('id')->all()
+                : [];
+
+            // Capturer les produit_ids liés à cette boutique avant suppression des stocks/ventes/inventaires
+            $candidateProduitIds = [];
+            if ($has('produits_stocks')) {
+                if (Schema::hasTable('stocks') && Schema::hasColumn('stocks', 'boutique_id')) {
+                    $candidateProduitIds = array_merge(
+                        $candidateProduitIds,
+                        DB::table('stocks')->whereIn('boutique_id', $targetBoutiqueIds)->pluck('produit_id')->all()
+                    );
+                }
+                if (Schema::hasTable('inventaires') && Schema::hasColumn('inventaires', 'boutique_id')) {
+                    $candidateProduitIds = array_merge(
+                        $candidateProduitIds,
+                        DB::table('inventaires')->whereIn('boutique_id', $targetBoutiqueIds)->whereNotNull('produit_id')->pluck('produit_id')->all()
+                    );
+                }
+                if (Schema::hasTable('produits') && Schema::hasColumn('produits', 'boutique_id')) {
+                    $candidateProduitIds = array_merge(
+                        $candidateProduitIds,
+                        DB::table('produits')->whereIn('boutique_id', $targetBoutiqueIds)->pluck('id')->all()
+                    );
+                }
+                $candidateProduitIds = array_values(array_unique(array_filter(array_map('intval', $candidateProduitIds))));
+            }
+
+            // Capturer les client_ids liés avant suppression des ventes/factures
+            $candidateClientIds = [];
+            if ($has('clients') && Schema::hasTable('clients')) {
+                if (Schema::hasColumn('clients', 'boutique_id')) {
+                    $candidateClientIds = array_merge(
+                        $candidateClientIds,
+                        DB::table('clients')->whereIn('boutique_id', $targetBoutiqueIds)->pluck('id')->all()
+                    );
+                }
+                if (!empty($venteIds) && Schema::hasColumn('ventes', 'client_id')) {
+                    $candidateClientIds = array_merge(
+                        $candidateClientIds,
+                        DB::table('ventes')->whereIn('id', $venteIds)->whereNotNull('client_id')->pluck('client_id')->all()
+                    );
+                }
+                if (!empty($factureIds) && Schema::hasColumn('factures', 'client_id')) {
+                    $candidateClientIds = array_merge(
+                        $candidateClientIds,
+                        DB::table('factures')->whereIn('id', $factureIds)->whereNotNull('client_id')->pluck('client_id')->all()
+                    );
+                }
+                $candidateClientIds = array_values(array_unique(array_filter(array_map('intval', $candidateClientIds))));
+            }
+
+            // 1. VENTES, FACTURES, CRÉDITS, PRO-FORMAS & BONS D'ENLÈVEMENT
+            if ($has('ventes')) {
+                $deleteWhereIn('paiements_credit', 'boutique_id', $targetBoutiqueIds);
+                $deleteWhereIn('paiements_credit', 'vente_id', $venteIds);
+
+                $deleteWhereIn('facture_ventes', 'vente_id', $venteIds);
+                $deleteWhereIn('facture_ventes', 'facture_id', $factureIds);
+                $deleteWhereIn('factures', 'boutique_id', $targetBoutiqueIds);
+
+                if (Schema::hasTable('bons_enlevement')) {
+                    $bonIdsQuery = DB::table('bons_enlevement')->where(function ($q) use ($targetBoutiqueIds, $venteIds) {
+                        $hasCond = false;
+                        if (Schema::hasColumn('bons_enlevement', 'boutique_emettrice_id')) {
+                            $q->whereIn('boutique_emettrice_id', $targetBoutiqueIds);
+                            $hasCond = true;
+                        }
+                        if (Schema::hasColumn('bons_enlevement', 'entrepot_id')) {
+                            $hasCond ? $q->orWhereIn('entrepot_id', $targetBoutiqueIds) : $q->whereIn('entrepot_id', $targetBoutiqueIds);
+                            $hasCond = true;
+                        }
+                        if (!empty($venteIds) && Schema::hasColumn('bons_enlevement', 'vente_id')) {
+                            $hasCond ? $q->orWhereIn('vente_id', $venteIds) : $q->whereIn('vente_id', $venteIds);
+                            $hasCond = true;
+                        }
+                        if (!$hasCond) {
+                            $q->whereRaw('1 = 0');
+                        }
+                    });
+                    $bonIds = $bonIdsQuery->pluck('id')->all();
+                    $deleteWhereIn('bon_enlevement_details', 'bon_enlevement_id', $bonIds);
+                    $deleteWhereIn('bons_enlevement', 'id', $bonIds);
+                }
+
+                $deleteWhereIn('detail_ventes', 'vente_id', $venteIds);
+                $deleteWhereIn('ventes', 'boutique_id', $targetBoutiqueIds);
+                $deleteWhereIn('ventes_temp', 'boutique_id', $targetBoutiqueIds);
+            }
+
+            // 2. DÉPENSES & CLÔTURES DE CAISSE
+            if ($has('depenses')) {
+                $deleteWhereIn('expenses', 'boutique_id', $targetBoutiqueIds);
+                $deleteWhereIn('daily_reports', 'boutique_id', $targetBoutiqueIds);
+            }
+
+            // 3. TRANSFERTS INTER-DÉPÔTS
+            if ($has('transferts') && Schema::hasTable('transferts')) {
+                $transfertIds = DB::table('transferts')
+                    ->where(function ($q) use ($targetBoutiqueIds) {
+                        $hasCond = false;
+                        if (Schema::hasColumn('transferts', 'boutique_source_id')) {
+                            $q->whereIn('boutique_source_id', $targetBoutiqueIds);
+                            $hasCond = true;
+                        }
+                        if (Schema::hasColumn('transferts', 'boutique_dest_id')) {
+                            $hasCond ? $q->orWhereIn('boutique_dest_id', $targetBoutiqueIds) : $q->whereIn('boutique_dest_id', $targetBoutiqueIds);
+                            $hasCond = true;
+                        }
+                        if (!$hasCond) {
+                            $q->whereRaw('1 = 0');
+                        }
+                    })
+                    ->pluck('id')
+                    ->all();
+                $deleteWhereIn('transfert_details', 'transfert_id', $transfertIds);
+                $deleteWhereIn('transferts', 'id', $transfertIds);
+            }
+
+            // 4. FOURNISSEURS & ACHATS (401)
+            if ($has('fournisseurs_achats')) {
+                $achatIds = (Schema::hasTable('commandes_achats') && Schema::hasColumn('commandes_achats', 'boutique_id'))
+                    ? DB::table('commandes_achats')->whereIn('boutique_id', $targetBoutiqueIds)->pluck('id')->all()
+                    : [];
+                $deleteWhereIn('paiements_fournisseurs', 'boutique_id', $targetBoutiqueIds);
+                $deleteWhereIn('paiements_fournisseurs', 'commande_achat_id', $achatIds);
+                $deleteWhereIn('commande_achat_details', 'commande_achat_id', $achatIds);
+                $deleteWhereIn('commandes_achats', 'boutique_id', $targetBoutiqueIds);
+
+                // Détacher les approvisionnements éventuels avant suppression des fournisseurs
+                $fournisseurIds = (Schema::hasTable('fournisseurs') && Schema::hasColumn('fournisseurs', 'boutique_id'))
+                    ? DB::table('fournisseurs')->whereIn('boutique_id', $targetBoutiqueIds)->pluck('id')->all()
+                    : [];
+                if (!empty($fournisseurIds) && Schema::hasTable('approvisionnements') && Schema::hasColumn('approvisionnements', 'fournisseur_id')) {
+                    DB::table('approvisionnements')->whereIn('fournisseur_id', $fournisseurIds)->update(['fournisseur_id' => null]);
+                }
+                $deleteWhereIn('fournisseurs', 'boutique_id', $targetBoutiqueIds);
+            }
+
+            // 5. PRODUITS, STOCKS, LOTS, INVENTAIRES, FOURNÉES & APPROVISIONNEMENTS
+            if ($has('produits_stocks')) {
+                $deleteWhereIn('stock_lots', 'boutique_id', $targetBoutiqueIds);
+
+                $invPhysIds = (Schema::hasTable('inventaires_physiques') && Schema::hasColumn('inventaires_physiques', 'boutique_id'))
+                    ? DB::table('inventaires_physiques')->whereIn('boutique_id', $targetBoutiqueIds)->pluck('id')->all()
+                    : [];
+                $deleteWhereIn('inventaire_physique_lignes', 'inventaire_physique_id', $invPhysIds);
+                $deleteWhereIn('inventaires_physiques', 'boutique_id', $targetBoutiqueIds);
+
+                $fourneeIds = (Schema::hasTable('fournees') && Schema::hasColumn('fournees', 'boutique_id'))
+                    ? DB::table('fournees')->whereIn('boutique_id', $targetBoutiqueIds)->pluck('id')->all()
+                    : [];
+                $deleteWhereIn('fournee_lignes', 'fournee_id', $fourneeIds);
+                $deleteWhereIn('fournees', 'boutique_id', $targetBoutiqueIds);
+
+                $deleteWhereIn('inventaires', 'boutique_id', $targetBoutiqueIds);
+                if (Schema::hasTable('approvisionnements') && Schema::hasColumn('approvisionnements', 'boutique_id')) {
+                    $deleteWhereIn('approvisionnements', 'boutique_id', $targetBoutiqueIds);
+                }
+
+                $deleteWhereIn('stocks', 'boutique_id', $targetBoutiqueIds);
+
+                // Supprimer uniquement les produits devenus exclusifs / orphelins (non référencés ailleurs)
+                if (!empty($candidateProduitIds) && Schema::hasTable('produits')) {
+                    $refsToKeep = [];
+                    foreach ([
+                        ['stocks', 'produit_id'],
+                        ['detail_ventes', 'produit_id'],
+                        ['inventaires', 'produit_id'],
+                        ['commande_achat_details', 'produit_id'],
+                        ['transfert_details', 'produit_id'],
+                        ['bon_enlevement_details', 'produit_id'],
+                        ['fournee_lignes', 'produit_id'],
+                        ['inventaire_physique_lignes', 'produit_id'],
+                        ['detail_commandes', 'produit_id'],
+                    ] as [$refTable, $refCol]) {
+                        if (Schema::hasTable($refTable) && Schema::hasColumn($refTable, $refCol)) {
+                            foreach (array_chunk($candidateProduitIds, 500) as $chunk) {
+                                $refsToKeep = array_merge(
+                                    $refsToKeep,
+                                    DB::table($refTable)->whereIn($refCol, $chunk)->whereNotNull($refCol)->pluck($refCol)->all()
+                                );
+                            }
+                        }
+                    }
+                    $refsToKeep = array_flip(array_map('intval', array_unique($refsToKeep)));
+                    $orphanProduitIds = array_values(array_filter(
+                        $candidateProduitIds,
+                        fn (int $pid) => !isset($refsToKeep[$pid])
+                    ));
+
+                    $deleteWhereIn('approvisionnements', 'produit_id', $orphanProduitIds);
+                    $deleteWhereIn('produits', 'id', $orphanProduitIds);
+                }
+            }
+
+            // 6. CATÉGORIES DE PRODUITS (uniquement celles sans produit restant)
+            if ($has('categories') && Schema::hasTable('categories') && Schema::hasColumn('categories', 'boutique_id')) {
+                $catIds = DB::table('categories')->whereIn('boutique_id', $targetBoutiqueIds)->pluck('id')->all();
+                if (!empty($catIds)) {
+                    $usedCatIds = (Schema::hasTable('produits') && Schema::hasColumn('produits', 'categorie_id'))
+                        ? DB::table('produits')->whereIn('categorie_id', $catIds)->pluck('categorie_id')->map(fn ($v) => (int) $v)->all()
+                        : [];
+                    $usedMap = array_flip(array_unique($usedCatIds));
+                    $deletableCatIds = array_values(array_filter(
+                        array_map('intval', $catIds),
+                        fn (int $cid) => !isset($usedMap[$cid])
+                    ));
+                    $deleteWhereIn('categories', 'id', $deletableCatIds);
+                }
+            }
+
+            // 7. CLIENTS (toujours préserver ANONYME et les clients encore liés à une vente/facture existante)
+            if ($has('clients') && Schema::hasTable('clients') && !empty($candidateClientIds)) {
+                $keepClientIds = [];
+                if (Schema::hasTable('ventes') && Schema::hasColumn('ventes', 'client_id')) {
+                    foreach (array_chunk($candidateClientIds, 500) as $chunk) {
+                        $keepClientIds = array_merge(
+                            $keepClientIds,
+                            DB::table('ventes')->whereIn('client_id', $chunk)->pluck('client_id')->all()
+                        );
+                    }
+                }
+                if (Schema::hasTable('factures') && Schema::hasColumn('factures', 'client_id')) {
+                    foreach (array_chunk($candidateClientIds, 500) as $chunk) {
+                        $keepClientIds = array_merge(
+                            $keepClientIds,
+                            DB::table('factures')->whereIn('client_id', $chunk)->pluck('client_id')->all()
+                        );
+                    }
+                }
+                $keepMap = array_flip(array_map('intval', array_unique($keepClientIds)));
+                $deletableClientIds = array_values(array_filter(
+                    $candidateClientIds,
+                    fn (int $cid) => !isset($keepMap[$cid])
+                ));
+
+                if (!empty($deletableClientIds)) {
+                    $deletedClients = 0;
+                    foreach (array_chunk($deletableClientIds, 500) as $chunk) {
+                        $deletedClients += DB::table('clients')
+                            ->whereIn('id', $chunk)
+                            ->whereRaw("UPPER(TRIM(COALESCE(nom, ''))) <> 'ANONYME'")
+                            ->delete();
+                    }
+                    $track('clients', $deletedClients);
+                }
+            }
+
+            // 8. COMPTABILITÉ SYSCOHADA, SALAIRES, IMMOBILISATIONS & AUDITS (plan comptable/journaux/exercices conservés)
+            if ($has('comptabilite')) {
+                $ecritureIds = (Schema::hasTable('ecritures_comptables') && Schema::hasColumn('ecritures_comptables', 'boutique_id'))
+                    ? DB::table('ecritures_comptables')->whereIn('boutique_id', $targetBoutiqueIds)->pluck('id')->all()
+                    : [];
+                $deleteWhereIn('lignes_ecritures', 'ecriture_id', $ecritureIds);
+                $deleteWhereIn('dotations_amortissements', 'boutique_id', $targetBoutiqueIds);
+                $deleteWhereIn('immobilisations', 'boutique_id', $targetBoutiqueIds);
+                $deleteWhereIn('salaires_comptables', 'boutique_id', $targetBoutiqueIds);
+                $deleteWhereIn('ecritures_comptables', 'boutique_id', $targetBoutiqueIds);
+                $deleteWhereIn('compta_audit_logs', 'boutique_id', $targetBoutiqueIds);
+            }
+        });
+
+        // Invalidation du cache API pour chaque boutique concernée
+        foreach ($targetBoutiqueIds as $bid) {
+            BoutiqueCacheService::bump((int) $bid, ['ventes', 'produits', 'dashboard', 'clients', 'fournisseurs', 'compta']);
+        }
+
+        $totalRows = array_sum($deletedCounts);
+        $catalog = $this->getResettableSections();
+        $labels = array_map(fn (string $k) => $catalog[$k]['label'] ?? $k, $sections);
+
+        Log::warning('[SuperAdmin Reset Boutique]', [
+            'superadmin_id' => Auth::id(),
+            'boutique_id' => $boutique->id,
+            'boutique_nom' => $boutique->nom,
+            'scope' => $scope,
+            'target_boutique_ids' => $targetBoutiqueIds,
+            'sections' => $sections,
+            'deleted_counts' => $deletedCounts,
+            'total_rows_deleted' => $totalRows,
+        ]);
+
+        $scopeLabel = $scope === 'group'
+            ? "« {$boutique->nom} » et ses filiales"
+            : "« {$boutique->nom} »";
+
+        return back()->with(
+            'success',
+            "Réinitialisation effectuée pour {$scopeLabel} ({$totalRows} enregistrement(s) supprimé(s)). "
+            . "Sections traitées : " . implode(', ', $labels) . ". "
+            . "Tous les comptes du personnel, licences et paramètres boutique ont été préservés."
+        );
     }
 
     public function licenceRevoquer(Licence $licence)

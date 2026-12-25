@@ -2,7 +2,7 @@
     <div class="modal-head">
         <div>
             <h1 id="prolong-title" class="text-base font-extrabold">Prolonger la licence</h1>
-            <p class="text-xs text-slate-500">Réseau : <strong data-fill="nom">—</strong> (couvre aussi toutes ses filiales)</p>
+            <p class="text-xs text-slate-500">Réseau : <strong data-fill="nom">—</strong> — Prolonge la durée d'échéance de la licence existante sans créer de nouvelle clé (couvre aussi toutes ses filiales).</p>
         </div>
         <form method="dialog"><button class="btn btn-ghost btn-sm" value="cancel" aria-label="Fermer"><i class="bi bi-x-lg"></i></button></form>
     </div>
