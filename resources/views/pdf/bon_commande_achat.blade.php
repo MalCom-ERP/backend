@@ -133,7 +133,7 @@
                 @endphp
                 <tr>
                     <td>
-                        <div style="font-weight: 700; color: #0f172a;">{{ $prod->nom ?? ('Article #' . $detail->produit_id) }}</div>
+                        <div style="font-weight: {{ !empty($docTheme['designation_en_gras'] ?? true) ? '700' : '400' }}; color: #0f172a;">{{ $prod->nom ?? ('Article #' . $detail->produit_id) }}</div>
                         @if(!empty($prod?->reference))
                             <div style="font-size: 6.5pt; color: #64748b;">Réf : {{ $prod->reference }}</div>
                         @endif

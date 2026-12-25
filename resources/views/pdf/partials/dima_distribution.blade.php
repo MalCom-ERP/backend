@@ -25,6 +25,10 @@
     $sigHeight = (strtoupper((string) ($paperSize ?? 'A4')) === 'A5') ? '38px' : '52px';
     $sigLeftLabel = $docTheme['libelle_signature_client'] ?? 'POUR ACQUIT';
     $sigRightLabel = $docTheme['libelle_signature_boutique'] ?? 'LE FOURNISSEUR';
+    $genFont = (float) ($docTheme['taille_police_generale'] ?? 8.5);
+    $tblFont = (float) ($docTheme['taille_police_tableau'] ?? 8.0);
+    $tblHeadFont = round(max(6.0, $tblFont - 0.6), 1);
+    $desigWeight = !empty($docTheme['designation_en_gras']) ? '700' : '400';
 @endphp
 
 {{-- 1. En-tête : Identité boutique à gauche / Cadre Client encadré à droite --}}
@@ -139,32 +143,32 @@
 <table style="width: 100%; border-collapse: collapse; border: 1.2px solid {{ $p }};">
     <thead>
         <tr style="border-bottom: 1px solid {{ $p }}; background-color: #f8fafc;">
-            <th style="width: 14%; border-right: 1px solid {{ $p }}; border-bottom: 1px solid {{ $p }}; padding: 5px 6px; font-size: 7.4pt; font-weight: 800; color: {{ $p }}; text-align: left;">Référence</th>
-            <th style="width: 46%; border-right: 1px solid {{ $p }}; border-bottom: 1px solid {{ $p }}; padding: 5px 7px; font-size: 7.4pt; font-weight: 800; color: {{ $p }}; text-align: left;">Désignation</th>
-            <th style="width: 10%; border-right: 1px solid {{ $p }}; border-bottom: 1px solid {{ $p }}; padding: 5px 6px; font-size: 7.4pt; font-weight: 800; color: {{ $p }}; text-align: center;">Qté</th>
-            <th style="width: 14%; border-right: 1px solid {{ $p }}; border-bottom: 1px solid {{ $p }}; padding: 5px 6px; font-size: 7.4pt; font-weight: 800; color: {{ $p }}; text-align: right;">P.U.</th>
-            <th style="width: 16%; border-bottom: 1px solid {{ $p }}; padding: 5px 7px; font-size: 7.4pt; font-weight: 800; color: {{ $p }}; text-align: right;">Montant</th>
+            <th style="width: 14%; border-right: 1px solid {{ $p }}; border-bottom: 1px solid {{ $p }}; padding: 5px 6px; font-size: {{ $tblHeadFont }}pt; font-weight: 800; color: {{ $p }}; text-align: left;">Référence</th>
+            <th style="width: 46%; border-right: 1px solid {{ $p }}; border-bottom: 1px solid {{ $p }}; padding: 5px 7px; font-size: {{ $tblHeadFont }}pt; font-weight: 800; color: {{ $p }}; text-align: left;">Désignation</th>
+            <th style="width: 10%; border-right: 1px solid {{ $p }}; border-bottom: 1px solid {{ $p }}; padding: 5px 6px; font-size: {{ $tblHeadFont }}pt; font-weight: 800; color: {{ $p }}; text-align: center;">Qté</th>
+            <th style="width: 14%; border-right: 1px solid {{ $p }}; border-bottom: 1px solid {{ $p }}; padding: 5px 6px; font-size: {{ $tblHeadFont }}pt; font-weight: 800; color: {{ $p }}; text-align: right;">P.U.</th>
+            <th style="width: 16%; border-bottom: 1px solid {{ $p }}; padding: 5px 7px; font-size: {{ $tblHeadFont }}pt; font-weight: 800; color: {{ $p }}; text-align: right;">Montant</th>
         </tr>
     </thead>
     <tbody>
         @foreach($items as $it)
             <tr>
-                <td style="border-right: 1px solid {{ $p }}; @if($isMultiPageTable) border-bottom: 0.6px solid #cbd5e1; @endif padding: 5px 6px; font-size: 7.4pt; color: #334155; vertical-align: top; font-family: 'DejaVu Sans Mono', monospace;">
+                <td style="border-right: 1px solid {{ $p }}; @if($isMultiPageTable) border-bottom: 0.6px solid #cbd5e1; @endif padding: 5px 6px; font-size: {{ $tblFont }}pt; color: #334155; vertical-align: top; font-family: 'DejaVu Sans Mono', monospace;">
                     {{ $it['ref'] }}
                 </td>
-                <td style="border-right: 1px solid {{ $p }}; @if($isMultiPageTable) border-bottom: 0.6px solid #cbd5e1; @endif padding: 5px 7px; font-size: 7.6pt; color: #0f172a; vertical-align: top;">
-                    <div style="font-weight: 700; text-transform: uppercase;">{{ $it['label'] }}</div>
+                <td style="border-right: 1px solid {{ $p }}; @if($isMultiPageTable) border-bottom: 0.6px solid #cbd5e1; @endif padding: 5px 7px; font-size: {{ $tblFont }}pt; color: #0f172a; vertical-align: top;">
+                    <div style="font-weight: {{ $desigWeight }}; text-transform: uppercase;">{{ $it['label'] }}</div>
                     @if(!empty($it['sub']))
                         <div style="font-size: 6.4pt; color: #64748b; margin-top: 1px;">{{ $it['sub'] }}</div>
                     @endif
                 </td>
-                <td style="border-right: 1px solid {{ $p }}; @if($isMultiPageTable) border-bottom: 0.6px solid #cbd5e1; @endif padding: 5px 6px; font-size: 7.6pt; font-weight: 700; color: #0f172a; text-align: center; vertical-align: top;">
+                <td style="border-right: 1px solid {{ $p }}; @if($isMultiPageTable) border-bottom: 0.6px solid #cbd5e1; @endif padding: 5px 6px; font-size: {{ $tblFont }}pt; font-weight: 700; color: #0f172a; text-align: center; vertical-align: top;">
                     {{ rtrim(rtrim(number_format((float) $it['qty'], 3, ',', ' '), '0'), ',') }}
                 </td>
-                <td style="border-right: 1px solid {{ $p }}; @if($isMultiPageTable) border-bottom: 0.6px solid #cbd5e1; @endif padding: 5px 6px; font-size: 7.6pt; color: #1e293b; text-align: right; vertical-align: top;">
+                <td style="border-right: 1px solid {{ $p }}; @if($isMultiPageTable) border-bottom: 0.6px solid #cbd5e1; @endif padding: 5px 6px; font-size: {{ $tblFont }}pt; color: #1e293b; text-align: right; vertical-align: top;">
                     {{ number_format((float) $it['unit_price'], 0, ',', ' ') }}
                 </td>
-                <td style="@if($isMultiPageTable) border-bottom: 0.6px solid #cbd5e1; @endif padding: 5px 7px; font-size: 7.6pt; font-weight: 700; color: #0f172a; text-align: right; vertical-align: top;">
+                <td style="@if($isMultiPageTable) border-bottom: 0.6px solid #cbd5e1; @endif padding: 5px 7px; font-size: {{ $tblFont }}pt; font-weight: 700; color: #0f172a; text-align: right; vertical-align: top;">
                     {{ number_format((float) $it['total'], 0, ',', ' ') }}
                 </td>
             </tr>
@@ -228,7 +232,7 @@
     </table>
 
     @if($notesText !== '')
-        <div style="margin-top: 10px; border-top: 1px solid {{ $p }}; padding-top: 6px; font-size: 6.7pt; color: #334155; line-height: 1.4;">
+        <div style="margin-top: 10px; border-top: 1px solid {{ $p }}; padding-top: 6px; font-size: {{ round(max(6.5, $genFont - 1.2), 1) }}pt; color: #334155; line-height: 1.4;">
             {!! nl2br(e($notesText)) !!}
         </div>
     @endif

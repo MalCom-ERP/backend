@@ -299,12 +299,23 @@ class DocumentTheme
         }
 
         $rawConditions = trim((string) ($config['conditions_vente'] ?? ''));
-        $rawFooter = trim((string) ($config['footer_facture'] ?? $boutique?->footer_facture ?? ''));
-        $conditionsVente = $rawConditions !== '' ? $rawConditions : $rawFooter;
-        if ($conditionsVente === '') {
-            $conditionsVente = "Les marchandises vendues ne sont ni reprises ni échangées après 48h. Propriété des biens réservée jusqu'au complet encaissement.";
-        }
+        $rawFooter = trim((string) (
+            array_key_exists('footer_facture', $config) && trim((string) $config['footer_facture']) !== ''
+                ? $config['footer_facture']
+                : ($boutique?->footer_facture ?? '')
+        ));
+        $conditionsVente = $rawConditions !== ''
+            ? $rawConditions
+            : ($rawFooter !== ''
+                ? $rawFooter
+                : "Les marchandises vendues ne sont ni reprises ni échangées après 48h. Propriété des biens réservée jusqu'au complet encaissement.");
         $footerFacture = $rawFooter !== '' ? $rawFooter : $conditionsVente;
+
+        $taillePoliceTableau = round(max(6.0, min(12.0, (float) ($config['taille_police_tableau'] ?? 8.0))), 1);
+        $taillePoliceGenerale = round(max(7.0, min(12.0, (float) ($config['taille_police_generale'] ?? 8.5))), 1);
+        $designationEnGras = array_key_exists('designation_en_gras', $config)
+            ? (bool) $config['designation_en_gras']
+            : true;
 
         $afficherMontantLettres = array_key_exists('afficher_montant_lettres', $config)
             ? (bool) $config['afficher_montant_lettres']
@@ -357,6 +368,9 @@ class DocumentTheme
             'format' => $format === '80MM' ? '80mm' : $format,
             'conditions_vente' => $conditionsVente,
             'footer_facture' => $footerFacture,
+            'taille_police_tableau' => $taillePoliceTableau,
+            'taille_police_generale' => $taillePoliceGenerale,
+            'designation_en_gras' => $designationEnGras,
             'afficher_montant_lettres' => $afficherMontantLettres,
             'afficher_lignes_vides' => $afficherLignesVides,
             'nb_lignes_carnet' => $nbLignesCarnet,

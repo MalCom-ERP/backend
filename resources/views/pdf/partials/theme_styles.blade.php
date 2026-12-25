@@ -4,6 +4,8 @@
     $s = $docTheme['secondary'] ?? '#4f46e5';
     $bg = $docTheme['accent_bg'] ?? '#f8fafc';
     $font = $docTheme['font_family'] ?? "'DejaVu Sans', Helvetica, Arial, sans-serif";
+    $tblFont = (float) ($docTheme['taille_police_tableau'] ?? 8.0);
+    $tblHeadFont = round(max(6.0, $tblFont - 0.6), 1);
 @endphp
 
 /* Utilitaires communs à tous les modèles */
@@ -68,7 +70,7 @@
 .carnet-grid th {
     border: 1.2px solid {{ $p }};
     padding: 5px 6px;
-    font-size: 7.5pt;
+    font-size: {{ $tblHeadFont }}pt;
     font-weight: 900;
     color: {{ $p }};
     text-transform: uppercase;
@@ -81,7 +83,7 @@
     border-top: 0.8px solid {{ $p }};
     border-bottom: 0.8px solid {{ $p }};
     padding: 5px 6px;
-    font-size: 8pt;
+    font-size: {{ $tblFont }}pt;
     color: #0f172a;
     vertical-align: middle;
 }

@@ -5,7 +5,7 @@
 @section('fixed_footer')
     @php
         $docTheme = $docTheme ?? \App\Support\DocumentTheme::fromBoutique($boutique ?? null);
-        $notesFooter = !empty($docTheme['conditions_vente']) ? $docTheme['conditions_vente'] : ($boutique->footer_facture ?? 'Document officiel certifié conforme émis par MalCom Cloud v2.0 • Facture originale');
+        $notesFooter = !empty($docTheme['footer_facture']) ? $docTheme['footer_facture'] : ($boutique->footer_facture ?? 'Document officiel certifié conforme émis par MalCom Cloud v2.0 • Facture originale');
     @endphp
     @include('pdf.partials.footer', [
         'extraNote' => $notesFooter
@@ -24,6 +24,7 @@
         $facSerial = str_pad((string) $vente->id, 6, '0', STR_PAD_LEFT);
         $party = \App\Support\DocumentTheme::resolvePartyVisibility($vente->client ?? null);
         $notesBas = !empty($docTheme['conditions_vente']) ? $docTheme['conditions_vente'] : ($boutique->footer_facture ?? '');
+        $desigWeight = !empty($docTheme['designation_en_gras']) ? '700' : '400';
     @endphp
 
     @if($activeModele === 'dima_distribution')
@@ -203,7 +204,7 @@
                         {{ $detail->reference_libre ?: ($detail->produit ? '#' . str_pad($detail->produit->reference ?? $detail->produit->id, 4, '0', STR_PAD_LEFT) : '#' . str_pad((string) $detail->id, 4, '0', STR_PAD_LEFT)) }}
                     </td>
                     <td>
-                        <div style="font-weight: 700; color: #0f172a; text-transform: uppercase;">
+                        <div style="font-weight: {{ $desigWeight }}; color: #0f172a; text-transform: uppercase;">
                             {{ $detail->designation ?: ($detail->produit?->nom ?? 'Article') }}
                         </div>
                         @if(!empty($detail->produit->categorie))

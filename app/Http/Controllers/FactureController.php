@@ -117,18 +117,20 @@ class FactureController extends Controller
             }
         }
 
-        // Synchroniser les notes de bas de facture entre conditions_vente et footer_facture
+        // Conserver conditions_vente et footer_facture distincts si les deux sont renseignés ;
+        // ne synchroniser que si l'un des deux est réellement vide.
         $condNote = trim((string) ($mergedConfig['conditions_vente'] ?? ''));
         $footNote = trim((string) ($updateData['footer_facture'] ?? $boutique->footer_facture ?? ''));
-        if ($request->has('facture_config.conditions_vente') && $condNote !== '' && !$request->filled('footer_facture')) {
-            $updateData['footer_facture'] = $condNote;
-            $mergedConfig['footer_facture'] = $condNote;
-        } elseif ($request->has('footer_facture') && $footNote !== '' && $condNote === '') {
-            $mergedConfig['conditions_vente'] = $footNote;
+        if ($request->has('footer_facture')) {
+            $footNote = trim((string) ($validated['footer_facture'] ?? ''));
+            $updateData['footer_facture'] = $footNote;
             $mergedConfig['footer_facture'] = $footNote;
-        } elseif ($condNote !== '' && $footNote === '') {
+        }
+        if ($condNote !== '' && $footNote === '') {
             $updateData['footer_facture'] = $condNote;
             $mergedConfig['footer_facture'] = $condNote;
+        } elseif ($footNote !== '' && $condNote === '') {
+            $mergedConfig['conditions_vente'] = $footNote;
         }
         $updateData['facture_config'] = $mergedConfig;
 
@@ -149,7 +151,8 @@ class FactureController extends Controller
                     'utiliser_couleurs_modele', 'palette_par_modele', 'afficher_montant_lettres',
                     'afficher_lignes_vides', 'nb_lignes_carnet',
                     'libelle_signature_client', 'libelle_signature_boutique',
-                    'conditions_vente', 'ville_pays',
+                    'conditions_vente', 'footer_facture', 'ville_pays',
+                    'taille_police_tableau', 'taille_police_generale', 'designation_en_gras',
                 ];
                 $sharedConfig = array_intersect_key($mergedConfig, array_flip($sharedConfigKeys));
                 foreach (Boutique::whereIn('id', $otherIds)->get() as $other) {

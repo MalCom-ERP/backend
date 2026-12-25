@@ -3,8 +3,12 @@
 @section('title', 'Facture Pro-Forma N° PRO-' . \Carbon\Carbon::parse($vente->date_vente)->format('Y') . '-' . str_pad($vente->id, 5, '0', STR_PAD_LEFT))
 
 @section('fixed_footer')
+    @php
+        $docTheme = $docTheme ?? \App\Support\DocumentTheme::fromBoutique($boutique ?? null);
+        $notesFooter = !empty($docTheme['footer_facture']) ? $docTheme['footer_facture'] : 'Facture Pro-Forma / Devis Commercial • Offre valable 30 jours sans déstockage physique';
+    @endphp
     @include('pdf.partials.footer', [
-        'extraNote' => 'Facture Pro-Forma / Devis Commercial • Offre valable 30 jours sans déstockage physique'
+        'extraNote' => $notesFooter
     ])
 @endsection
 
@@ -15,6 +19,7 @@
         $proNum = 'PRO-' . \Carbon\Carbon::parse($vente->date_vente)->format('Y') . '-' . str_pad($vente->id, 5, '0', STR_PAD_LEFT);
         $party = \App\Support\DocumentTheme::resolvePartyVisibility($vente->client ?? null);
         $notesBas = !empty($docTheme['conditions_vente']) ? $docTheme['conditions_vente'] : ($boutique->footer_facture ?? '');
+        $desigWeight = !empty($docTheme['designation_en_gras']) ? '700' : '400';
     @endphp
     @if($activeModele === 'dima_distribution')
         @php
@@ -144,7 +149,7 @@
                         {{ $detail->reference_libre ?: ($detail->produit ? '#' . str_pad($detail->produit->reference ?? $detail->produit->id, 4, '0', STR_PAD_LEFT) : '#' . str_pad((string) $detail->id, 4, '0', STR_PAD_LEFT)) }}
                     </td>
                     <td>
-                        <div style="font-weight: 700; color: #0f172a; text-transform: uppercase;">
+                        <div style="font-weight: {{ $desigWeight }}; color: #0f172a; text-transform: uppercase;">
                             {{ $detail->designation ?: ($detail->produit?->nom ?? 'Article') }}
                         </div>
                         @if(!empty($detail->produit?->categorie))

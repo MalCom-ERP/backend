@@ -1979,9 +1979,22 @@ class VenteController extends Controller
         foreach ($request->ventes as $vData) {
             $offlineId = $vData['offline_id'] ?? null;
             try {
-                // Créer une sous-requête avec les données de la vente
-                $subRequest = new Request($vData);
-                $subRequest->setUserResolver(fn() => $user);
+                // Idempotence : éviter de recréer deux fois une vente déjà synchronisée
+                if ($offlineId) {
+                    $existingFac = Facture::where('boutique_id', $boutique_id)
+                        ->where('description', 'like', '%[' . $offlineId . ']%')
+                        ->first();
+                    if ($existingFac) {
+                        $linkedVenteId = FactureVente::where('facture_id', $existingFac->id)->value('vente_id');
+                        $synced[] = [
+                            'offline_id' => $offlineId,
+                            'server_id' => $linkedVenteId,
+                            'facture_id' => $existingFac->id,
+                            'already_synced' => true,
+                        ];
+                        continue;
+                    }
+                }
 
                 // Traiter chaque vente dans une transaction individuelle
                 DB::beginTransaction();
@@ -2003,6 +2016,9 @@ class VenteController extends Controller
                 }
                 $vente->surplus = $vData['surplus'] ?? $sumOfflineSurplus;
                 $this->applyPaymentDetails($vente, $vData, false);
+                $vente->date_echeance = ($vente->type_paiement === 'credit' && !empty($vData['date_echeance']))
+                    ? substr((string) $vData['date_echeance'], 0, 10)
+                    : null;
                 $vente->date_vente = !empty($vData['date']) ? $vData['date'] : now()->format('Y-m-d');
                 $vente->save();
 
@@ -2010,41 +2026,85 @@ class VenteController extends Controller
                 $offlineProduitsCache = [];
 
                 foreach ($vData['produits'] as $item) {
-                    $pId = $item['produits']['id'] ?? ($item['id'] ?? 0);
+                    $pId = (int) ($item['produits']['id'] ?? ($item['produit_id'] ?? ($item['id'] ?? 0)));
+                    $isHorsStock = !empty($item['is_hors_stock']) || $pId <= 0;
+                    $qte = (float) ($item['quantite'] ?? 0);
+
+                    if ($isHorsStock) {
+                        $designation = trim((string) ($item['designation'] ?? ($item['produits']['nom'] ?? ($item['nom'] ?? 'Article'))));
+                        if ($designation === '') {
+                            $designation = 'Article';
+                        }
+                        $refLibre = trim((string) ($item['reference_libre'] ?? ($item['reference'] ?? ''))) ?: null;
+                        $prixAchatHors = (float) ($item['prix_achat_unitaire'] ?? ($item['prix_achat'] ?? 0));
+                        $basePrice = (float) ($item['prix'] ?? ($item['prix_vendu'] ?? ($item['prix_unitaire'] ?? 0)));
+                        $surplusUnitaire = (float) ($item['surplus_unitaire'] ?? 0);
+                        $surplusLine = $surplusUnitaire * $qte;
+                        $prixU = (float) ($item['prix_vendu'] ?? ($item['prix_unitaire'] ?? ($basePrice + $surplusUnitaire)));
+                        $remiseLine = (float) ($item['remise_unitaire'] ?? 0) * $qte;
+
+                        $detail = new DetailVente();
+                        $detail->vente_id = $vente->id;
+                        $detail->produit_id = null;
+                        $detail->designation = $designation;
+                        $detail->reference_libre = $refLibre;
+                        $detail->prix_achat_unitaire = $prixAchatHors;
+                        $detail->quantite = $qte;
+                        $detail->prix_base = $basePrice;
+                        $detail->surplus_unitaire = $surplusUnitaire;
+                        $detail->surplus = $surplusLine;
+                        $detail->prix_unitaire = $prixU;
+                        $detail->montant = $prixU * $qte;
+                        $detail->remise = $remiseLine;
+                        $detail->montant_total = $detail->montant;
+                        $detail->montant_paye = $detail->montant - $remiseLine;
+                        $detail->quantite_restante = $qte;
+                        $detail->unite_vente = $item['unite_vente'] ?? 'Unité';
+                        $detail->quantite_conditionnement = 1;
+                        $detail->mode_tarif = $item['mode_tarif'] ?? 'detail';
+                        $detail->save();
+                        continue;
+                    }
+
                     if ($pId && !array_key_exists($pId, $offlineProduitsCache)) {
                         $offlineProduitsCache[$pId] = Produit::find($pId);
                     }
                     $produitModel = $offlineProduitsCache[$pId] ?? null;
-                    $pNom = $item['produits']['nom'] ?? ($item['nom'] ?? "Produit #$pId");
 
                     $stock = Stock::where('produit_id', $pId)
                         ->where('boutique_id', $boutique_id)
                         ->first();
 
+                    $facteur = (float) ($item['facteur_conversion'] ?? ($item['quantite_conditionnement'] ?? 1));
+                    if ($facteur <= 0) {
+                        $facteur = 1;
+                    }
+                    $qteStock = round($qte * $facteur, 3);
+
                     if ($stock) {
-                        $stock->quantite = max(0, $stock->quantite - $item['quantite']);
+                        $stock->quantite = max(0, $stock->quantite - $qteStock);
                         $stock->save();
                     }
 
                     $basePrice = $item['prix'] ?? ($item['produits']['stock']['prix_vente'] ?? ($stock->prix_vente ?? 0));
                     $surplusUnitaire = (float)($item['surplus_unitaire'] ?? 0);
-                    $surplusLine = $surplusUnitaire * $item['quantite'];
+                    $surplusLine = $surplusUnitaire * $qte;
                     $prixU = $item['prix_vendu'] ?? ($basePrice + $surplusUnitaire);
-                    $remiseLine = ($item['remise_unitaire'] ?? 0) * $item['quantite'];
+                    $remiseLine = ($item['remise_unitaire'] ?? 0) * $qte;
 
                     $detail = new DetailVente();
                     $detail->vente_id = $vente->id;
                     $detail->produit_id = $pId;
-                    $detail->quantite = $item['quantite'];
+                    $detail->quantite = $qte;
                     $detail->prix_base = $basePrice;
                     $detail->surplus_unitaire = $surplusUnitaire;
                     $detail->surplus = $surplusLine;
                     $detail->prix_unitaire = $prixU;
-                    $detail->montant = $prixU * $item['quantite'];
+                    $detail->montant = $prixU * $qte;
                     $detail->remise = $remiseLine;
                     $detail->montant_total = $detail->montant;
                     $detail->montant_paye = $detail->montant - $remiseLine;
-                    $detail->quantite_restante = $item['quantite'];
+                    $detail->quantite_restante = $qte;
                     $trace = $this->resolveLineTraceability($item, $produitModel, $stock, false);
                     $totalOfflineConsigne += $trace['montant_consigne'];
 
@@ -2065,7 +2125,7 @@ class VenteController extends Controller
                         'boutique_id' => $boutique_id,
                         'user_id' => $user->id,
                         'vente_id' => $vente->id,
-                        'quantite' => $item['quantite'],
+                        'quantite' => $qteStock,
                         'type' => 'retrait',
                         'prix_achat' => $stock ? $stock->prix_achat : 0,
                         'prix_vente' => $prixU,
@@ -2085,7 +2145,7 @@ class VenteController extends Controller
                     'montant_total' => $vente->montant_total,
                     'date_facturation' => $vente->date_vente,
                     'statut' => ($vente->type_paiement === 'credit' ? 'en attente' : 'payée'),
-                    'description' => 'Facture Vente Synchronisée #' . $vente->id,
+                    'description' => 'Facture Vente Synchronisée #' . $vente->id . ($offlineId ? " [{$offlineId}]" : ''),
                 ]);
 
                 FactureVente::create([

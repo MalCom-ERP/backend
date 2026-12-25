@@ -9,6 +9,10 @@
         $brandPrimary = $docTheme['primary'];
         $brandSecondary = $docTheme['secondary'];
         $paperSizePage = $paperSize ?? 'A4';
+        $genFont = (float) ($docTheme['taille_police_generale'] ?? 8.5);
+        $tblFont = (float) ($docTheme['taille_police_tableau'] ?? 8.0);
+        $tblHeadFont = round(max(6.0, $tblFont - 0.6), 1);
+        $desigWeight = !empty($docTheme['designation_en_gras']) ? '700' : '400';
     @endphp
     <style>
         @page {
@@ -36,10 +40,14 @@
 
         body {
             font-family: 'DejaVu Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif;
-            font-size: 8pt;
+            font-size: {{ $genFont }}pt;
             line-height: 1.4;
             color: #1e293b;
             background-color: #ffffff;
+        }
+
+        .item-designation {
+            font-weight: {{ $desigWeight }};
         }
 
         h1, h2, h3, h4, h5, h6, p, ul, ol, dl, dd {
@@ -178,7 +186,7 @@
         .table-data th {
             background-color: #f8fafc;
             color: #475569;
-            font-size: 7pt;
+            font-size: {{ $tblHeadFont }}pt;
             font-weight: 700;
             text-transform: uppercase;
             letter-spacing: 0.5px;
@@ -191,7 +199,7 @@
 
         .table-data td {
             padding: 7px 8px;
-            font-size: 8pt;
+            font-size: {{ $tblFont }}pt;
             border-bottom: 1px solid #f1f5f9;
             border-left: none;
             border-right: none;
@@ -211,7 +219,7 @@
 
         .totals-table td {
             padding: 4px 6px;
-            font-size: 8pt;
+            font-size: {{ $genFont }}pt;
             border: none;
         }
 

@@ -19,6 +19,9 @@
 
         $blSerial = str_pad((string) $vente->id, 6, '0', STR_PAD_LEFT);
         $blNum = 'BL-' . \Carbon\Carbon::parse($vente->date_vente)->format('Y') . '-' . str_pad((string) $vente->id, 5, '0', STR_PAD_LEFT);
+        $tblFont = (float) ($docTheme['taille_police_tableau'] ?? 8.2);
+        $tblHeadFont = round(max(6.0, $tblFont - 0.6), 1);
+        $desigWeight = !empty($docTheme['designation_en_gras']) ? '700' : '400';
         $factureLinkedId = optional($vente->factureVentes?->first())->facture_id ?: $vente->id;
         $refFacture = str_pad((string) $factureLinkedId, 6, '0', STR_PAD_LEFT);
         $dateLiv = \Carbon\Carbon::parse($vente->date_vente)->format('d/m/Y');
@@ -150,19 +153,19 @@
     <table style="width: 100%; border-collapse: collapse; border: {{ $outerBorder }}; margin-bottom: 10px;">
         <thead>
             <tr>
-                <th style="width: 7%; background-color: {{ $thBg }}; color: {{ $thColor }}; border: {{ $thBorder }}; @if($activeModele === 'minimal_swiss') border-top: 1.5px solid {{ $p }}; border-bottom: 1.8px solid {{ $p }}; @elseif($activeModele === 'prestige_or') border-top: 1.6px solid {{ $s }}; border-bottom: 1.6px solid {{ $s }}; @endif padding: 7px 6px; font-size: 7.5pt; font-weight: 900; text-transform: uppercase; text-align: center;">
+                <th style="width: 7%; background-color: {{ $thBg }}; color: {{ $thColor }}; border: {{ $thBorder }}; @if($activeModele === 'minimal_swiss') border-top: 1.5px solid {{ $p }}; border-bottom: 1.8px solid {{ $p }}; @elseif($activeModele === 'prestige_or') border-top: 1.6px solid {{ $s }}; border-bottom: 1.6px solid {{ $s }}; @endif padding: 7px 6px; font-size: {{ $tblHeadFont }}pt; font-weight: 900; text-transform: uppercase; text-align: center;">
                     N°
                 </th>
-                <th style="width: 14%; background-color: {{ $thBg }}; color: {{ $thColor }}; border: {{ $thBorder }}; @if($activeModele === 'minimal_swiss') border-top: 1.5px solid {{ $p }}; border-bottom: 1.8px solid {{ $p }}; @elseif($activeModele === 'prestige_or') border-top: 1.6px solid {{ $s }}; border-bottom: 1.6px solid {{ $s }}; @endif padding: 7px 6px; font-size: 7.5pt; font-weight: 900; text-transform: uppercase; text-align: center;">
+                <th style="width: 14%; background-color: {{ $thBg }}; color: {{ $thColor }}; border: {{ $thBorder }}; @if($activeModele === 'minimal_swiss') border-top: 1.5px solid {{ $p }}; border-bottom: 1.8px solid {{ $p }}; @elseif($activeModele === 'prestige_or') border-top: 1.6px solid {{ $s }}; border-bottom: 1.6px solid {{ $s }}; @endif padding: 7px 6px; font-size: {{ $tblHeadFont }}pt; font-weight: 900; text-transform: uppercase; text-align: center;">
                     QUANTITÉ
                 </th>
-                <th style="width: 45%; background-color: {{ $thBg }}; color: {{ $thColor }}; border: {{ $thBorder }}; @if($activeModele === 'minimal_swiss') border-top: 1.5px solid {{ $p }}; border-bottom: 1.8px solid {{ $p }}; @elseif($activeModele === 'prestige_or') border-top: 1.6px solid {{ $s }}; border-bottom: 1.6px solid {{ $s }}; @endif padding: 7px 8px; font-size: 7.5pt; font-weight: 900; text-transform: uppercase; text-align: left;">
+                <th style="width: 45%; background-color: {{ $thBg }}; color: {{ $thColor }}; border: {{ $thBorder }}; @if($activeModele === 'minimal_swiss') border-top: 1.5px solid {{ $p }}; border-bottom: 1.8px solid {{ $p }}; @elseif($activeModele === 'prestige_or') border-top: 1.6px solid {{ $s }}; border-bottom: 1.6px solid {{ $s }}; @endif padding: 7px 8px; font-size: {{ $tblHeadFont }}pt; font-weight: 900; text-transform: uppercase; text-align: left;">
                     DÉSIGNATION
                 </th>
-                <th style="width: 14%; background-color: {{ $thBg }}; color: {{ $thColor }}; border: {{ $thBorder }}; @if($activeModele === 'minimal_swiss') border-top: 1.5px solid {{ $p }}; border-bottom: 1.8px solid {{ $p }}; @elseif($activeModele === 'prestige_or') border-top: 1.6px solid {{ $s }}; border-bottom: 1.6px solid {{ $s }}; @endif padding: 7px 6px; font-size: 7.5pt; font-weight: 900; text-transform: uppercase; text-align: center;">
+                <th style="width: 14%; background-color: {{ $thBg }}; color: {{ $thColor }}; border: {{ $thBorder }}; @if($activeModele === 'minimal_swiss') border-top: 1.5px solid {{ $p }}; border-bottom: 1.8px solid {{ $p }}; @elseif($activeModele === 'prestige_or') border-top: 1.6px solid {{ $s }}; border-bottom: 1.6px solid {{ $s }}; @endif padding: 7px 6px; font-size: {{ $tblHeadFont }}pt; font-weight: 900; text-transform: uppercase; text-align: center;">
                     QTÉ LIVRÉE
                 </th>
-                <th style="width: 20%; background-color: {{ $thBg }}; color: {{ $thColor }}; border: {{ $thBorder }}; @if($activeModele === 'minimal_swiss') border-top: 1.5px solid {{ $p }}; border-bottom: 1.8px solid {{ $p }}; @elseif($activeModele === 'prestige_or') border-top: 1.6px solid {{ $s }}; border-bottom: 1.6px solid {{ $s }}; @endif padding: 7px 8px; font-size: 7.5pt; font-weight: 900; text-transform: uppercase; text-align: left;">
+                <th style="width: 20%; background-color: {{ $thBg }}; color: {{ $thColor }}; border: {{ $thBorder }}; @if($activeModele === 'minimal_swiss') border-top: 1.5px solid {{ $p }}; border-bottom: 1.8px solid {{ $p }}; @elseif($activeModele === 'prestige_or') border-top: 1.6px solid {{ $s }}; border-bottom: 1.6px solid {{ $s }}; @endif padding: 7px 8px; font-size: {{ $tblHeadFont }}pt; font-weight: 900; text-transform: uppercase; text-align: left;">
                     OBSERVATIONS
                 </th>
             </tr>
@@ -191,20 +194,20 @@
                     if ((int) ($detail->garantie_mois ?? 0) > 0) { $subs[] = 'Garantie: ' . $detail->garantie_mois . ' mois'; }
                 @endphp
                 <tr @if($activeModele === 'corporate_bandeau' && $bIndex % 2 === 0) style="background-color: {{ $bg }};" @endif>
-                    <td style="border: {{ $tdBorder }}; padding: 7px 6px; text-align: center; font-size: 8.2pt; font-weight: 600; color: #0f172a;">
+                    <td style="border: {{ $tdBorder }}; padding: 7px 6px; text-align: center; font-size: {{ $tblFont }}pt; font-weight: 600; color: #0f172a;">
                         {{ $bIndex++ }}
                     </td>
-                    <td style="border: {{ $tdBorder }}; padding: 7px 6px; text-align: center; font-size: 8.5pt; font-weight: 700; color: #0f172a;">
+                    <td style="border: {{ $tdBorder }}; padding: 7px 6px; text-align: center; font-size: {{ $tblFont }}pt; font-weight: 700; color: #0f172a;">
                         {{ $qtyDisplay }}@if($showUnit) <span style="font-size: 6.5pt; color: #64748b; font-weight: 600;">{{ $uBase }}</span>@endif
                     </td>
-                    <td style="border: {{ $tdBorder }}; padding: 7px 8px; text-align: left; font-size: 8.2pt; color: #0f172a;">
-                        <div style="font-weight: 600;">{{ $detail->designation ?: ($detail->produit?->nom ?? 'Article') }}</div>
+                    <td style="border: {{ $tdBorder }}; padding: 7px 8px; text-align: left; font-size: {{ $tblFont }}pt; color: #0f172a;">
+                        <div style="font-weight: {{ $desigWeight }};">{{ $detail->designation ?: ($detail->produit?->nom ?? 'Article') }}</div>
                         @if(!empty($subs))
                             <div style="font-size: 6.5pt; color: #64748b; margin-top: 2px;">{{ implode(' · ', $subs) }}</div>
                         @endif
                     </td>
-                    <td style="border: {{ $tdBorder }}; padding: 7px 6px; text-align: center; font-size: 8.2pt;">&nbsp;</td>
-                    <td style="border: {{ $tdBorder }}; padding: 7px 8px; text-align: left; font-size: 8.2pt;">&nbsp;</td>
+                    <td style="border: {{ $tdBorder }}; padding: 7px 6px; text-align: center; font-size: {{ $tblFont }}pt;">&nbsp;</td>
+                    <td style="border: {{ $tdBorder }}; padding: 7px 8px; text-align: left; font-size: {{ $tblFont }}pt;">&nbsp;</td>
                 </tr>
             @endforeach
 

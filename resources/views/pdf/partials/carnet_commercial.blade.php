@@ -18,6 +18,7 @@
         ? ($carnetMinRows - count($carnetItems))
         : 0;
     $amountPrefix = $carnetAmountPrefix ?? 'Arrêté la présente facture à la somme de :';
+    $desigWeight = !empty($docTheme['designation_en_gras']) ? '700' : '400';
 @endphp
 
 {{-- Cartouche supérieur arrondi façon Carnet Facturier Commercial UEMOA --}}
@@ -106,7 +107,7 @@
             <tr>
                 <td style="text-align: center; font-weight: bold;">{{ $item['qty'] }}</td>
                 <td>
-                    <div style="font-weight: bold; text-transform: uppercase;">{{ $item['label'] }}</div>
+                    <div style="font-weight: {{ $desigWeight }}; text-transform: uppercase;">{{ $item['label'] }}</div>
                     @if(!empty($item['sub']))
                         <div style="font-size: 6.5pt; color: #475569; margin-top: 1px;">{{ $item['sub'] }}</div>
                     @endif
