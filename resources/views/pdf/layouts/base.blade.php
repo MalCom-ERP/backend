@@ -12,8 +12,22 @@
     @endphp
     <style>
         @page {
-            margin: @yield('page_margin', '12mm 15mm 22mm 15mm');
+            margin: @yield('page_margin', '12mm 14mm 24mm 14mm');
             size: {{ $paperSizePage }} @yield('orientation', 'portrait');
+        }
+
+        thead {
+            display: table-header-group;
+        }
+        tfoot {
+            display: table-row-group;
+        }
+        tbody {
+            page-break-inside: auto;
+        }
+        tr {
+            page-break-inside: avoid;
+            break-inside: avoid;
         }
 
         *, *::before, *::after {
@@ -284,7 +298,7 @@
         /* Fixed footer on all pages */
         .doc-footer-fixed {
             position: fixed;
-            bottom: -15mm;
+            bottom: -17mm;
             left: 0;
             right: 0;
             text-align: center;
@@ -293,6 +307,7 @@
             line-height: 1.4;
             border-top: 1px solid #e2e8f0;
             padding-top: 4px;
+            padding-right: 62px;
         }
 
         /* Standard flow footer */
@@ -322,5 +337,15 @@
     <div class="document-container">
         @yield('content')
     </div>
+    <script type="text/php">
+        if (isset($pdf)) {
+            $font = $fontMetrics->get_font("DejaVu Sans", "normal");
+            $size = 7;
+            $color = [0.39, 0.45, 0.55];
+            $w = $pdf->get_width();
+            $h = $pdf->get_height();
+            $pdf->page_text($w - 66, $h - 24, "Page {PAGE_NUM} / {PAGE_COUNT}", $font, $size, $color);
+        }
+    </script>
 </body>
 </html>

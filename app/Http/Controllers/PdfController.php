@@ -85,12 +85,15 @@ class PdfController extends Controller
             $paper = $this->resolvePaperSize($type, $data['boutique'] ?? null);
             $data['paperSize'] = is_string($paper) ? strtoupper($paper) : 'A4';
             
+            @ini_set('memory_limit', '512M');
+            @set_time_limit(120);
             // Generate PDF
             $pdf = PDF::loadView($template, $data)
                 ->setPaper($paper, $orientation)
                 ->setOptions([
                     'isHtml5ParserEnabled' => true,
                     'isRemoteEnabled' => true,
+                    'isPhpEnabled' => true,
                     'defaultFont' => 'sans-serif'
                 ]);
 
@@ -142,11 +145,14 @@ class PdfController extends Controller
             $paper = $this->resolvePaperSize($type, $data['boutique'] ?? null);
             $data['paperSize'] = is_string($paper) ? strtoupper($paper) : 'A4';
             
+            @ini_set('memory_limit', '512M');
+            @set_time_limit(120);
             $pdf = PDF::loadView($template, $data)
                 ->setPaper($paper, $orientation)
                 ->setOptions([
                     'isHtml5ParserEnabled' => true,
                     'isRemoteEnabled' => true,
+                    'isPhpEnabled' => true,
                     'defaultFont' => 'sans-serif',
                 ]);
 
@@ -212,11 +218,14 @@ class PdfController extends Controller
         $paper = $this->resolvePaperSize($type, $data['boutique'] ?? $boutique);
         $data['paperSize'] = is_string($paper) ? strtoupper($paper) : 'A4';
 
+        @ini_set('memory_limit', '512M');
+        @set_time_limit(120);
         $pdf = PDF::loadView($template, $data)
             ->setPaper($paper, $orientation)
             ->setOptions([
                 'isHtml5ParserEnabled' => true,
                 'isRemoteEnabled' => true,
+                'isPhpEnabled' => true,
                 'defaultFont' => 'sans-serif',
             ]);
 

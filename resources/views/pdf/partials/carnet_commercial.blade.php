@@ -132,39 +132,42 @@
                 @endif
             </tr>
         @endfor
+    </tbody>
+</table>
 
+{{-- Bloc de clôture (totaux + arrêté + notes + signatures gardés ensemble sur la dernière page) --}}
+<div class="doc-closing-block" style="margin-top: 0;">
+    <table class="carnet-grid" style="margin-top: -1px; border-top: none;">
+        <tbody>
         @if($carnetShowPrices)
             @if($carnetRemise > 0 && $carnetSubTotal !== null)
                 <tr>
-                    <td colspan="3" style="text-align: right; font-size: 7.5pt; color: {{ $p }};">SOUS-TOTAL / REMISE</td>
-                    <td style="text-align: right; font-size: 7.5pt; color: #b91c1c; font-weight: bold;">-{{ number_format($carnetRemise, 0, ',', ' ') }}</td>
+                    <td style="width: 81%; text-align: right; font-size: 7.5pt; color: {{ $p }};">SOUS-TOTAL / REMISE</td>
+                    <td style="width: 19%; text-align: right; font-size: 7.5pt; color: #b91c1c; font-weight: bold;">-{{ number_format($carnetRemise, 0, ',', ' ') }}</td>
                 </tr>
             @endif
             <tr class="carnet-total-row">
-                <td colspan="3" style="text-align: right; letter-spacing: 0.8px;">TOTAL ({{ $devise }})</td>
-                <td style="text-align: right;">{{ number_format($carnetTotal, 0, ',', ' ') }}</td>
+                <td style="width: 81%; text-align: right; letter-spacing: 0.8px;">TOTAL ({{ $devise }})</td>
+                <td style="width: 19%; text-align: right;">{{ number_format($carnetTotal, 0, ',', ' ') }}</td>
             </tr>
             @if($carnetPaid !== null && $carnetRestant !== null && (float) $carnetRestant > 0.01)
                 <tr>
-                    <td colspan="3" style="text-align: right; font-size: 7.5pt; color: #047857; font-weight: bold;">DÉJÀ RÉGLÉ / ACOMPTE</td>
-                    <td style="text-align: right; font-size: 8pt; color: #047857; font-weight: bold;">{{ number_format((float) $carnetPaid, 0, ',', ' ') }}</td>
+                    <td style="width: 81%; text-align: right; font-size: 7.5pt; color: #047857; font-weight: bold;">DÉJÀ RÉGLÉ / ACOMPTE</td>
+                    <td style="width: 19%; text-align: right; font-size: 8pt; color: #047857; font-weight: bold;">{{ number_format((float) $carnetPaid, 0, ',', ' ') }}</td>
                 </tr>
                 <tr>
-                    <td colspan="3" style="text-align: right; font-size: 8pt; color: {{ $s }}; font-weight: 900;">RESTE À PAYER ({{ $devise }})</td>
-                    <td style="text-align: right; font-size: 8.5pt; color: {{ $s }}; font-weight: 900;">{{ number_format((float) $carnetRestant, 0, ',', ' ') }}</td>
+                    <td style="width: 81%; text-align: right; font-size: 8pt; color: {{ $s }}; font-weight: 900;">RESTE À PAYER ({{ $devise }})</td>
+                    <td style="width: 19%; text-align: right; font-size: 8.5pt; color: {{ $s }}; font-weight: 900;">{{ number_format((float) $carnetRestant, 0, ',', ' ') }}</td>
                 </tr>
             @endif
         @else
             <tr class="carnet-total-row">
-                <td style="text-align: center;">{{ $carnetTotalQty ?? '' }}</td>
-                <td colspan="2" style="text-align: left; letter-spacing: 0.5px;">TOTAL ARTICLES / QUANTITÉS</td>
+                <td style="width: 11%; text-align: center;">{{ $carnetTotalQty ?? '' }}</td>
+                <td style="width: 89%; text-align: left; letter-spacing: 0.5px;">TOTAL ARTICLES / QUANTITÉS</td>
             </tr>
         @endif
-    </tbody>
-</table>
-
-{{-- Bloc de clôture (gardé ensemble sur la dernière page en multi-pages) --}}
-<div class="doc-closing-block">
+        </tbody>
+    </table>
     {{-- Arrêté en toutes lettres --}}
     @if($carnetShowPrices && !empty($docTheme['afficher_montant_lettres']))
         <div style="margin-top: 8px; border-bottom: 1px dotted {{ $p }}; padding-bottom: 3px; font-size: 8pt; color: {{ $p }}; line-height: 1.5;">

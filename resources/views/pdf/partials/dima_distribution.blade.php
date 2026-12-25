@@ -19,8 +19,12 @@
     $totalLabel = $totalLabel ?? 'TOTAL HT';
     $notesText = trim((string) ($notesText ?? ($docTheme['conditions_vente'] ?? ($boutique->footer_facture ?? ''))));
     $legalMention = trim((string) ($legalMention ?? ''));
-    $minFillerRows = max(0, 12 - count($items));
-    $fillerHeight = $minFillerRows > 0 ? ($minFillerRows * 22) : 20;
+    $isMultiPageTable = count($items) >= 10;
+    $minFillerRows = !$isMultiPageTable ? max(0, 10 - count($items)) : 0;
+    $fillerHeight = $minFillerRows > 0 ? ($minFillerRows * 22) : 0;
+    $sigHeight = (strtoupper((string) ($paperSize ?? 'A4')) === 'A5') ? '38px' : '52px';
+    $sigLeftLabel = $docTheme['libelle_signature_client'] ?? 'POUR ACQUIT';
+    $sigRightLabel = $docTheme['libelle_signature_boutique'] ?? 'LE FOURNISSEUR';
 @endphp
 
 {{-- 1. En-tête : Identité boutique à gauche / Cadre Client encadré à droite --}}
@@ -75,7 +79,7 @@
         <td style="width: 50%; vertical-align: top; padding-top: 26px;">
             <table style="width: 100%; border-collapse: collapse;">
                 <tr>
-                    <td style="width: 88%; border: 1.2px solid {{ $p }}; padding: 10px 14px; min-height: 78px; vertical-align: top;">
+                    <td style="width: 100%; border: 1.2px solid {{ $p }}; padding: 10px 14px; min-height: 78px; vertical-align: top;">
                         @if($party['visible'])
                             <div style="font-size: 9.5pt; font-weight: 900; color: {{ $p }}; text-transform: uppercase; margin-bottom: 4px;">
                                 {{ $party['nom'] }}
@@ -93,9 +97,6 @@
                         @else
                             <div style="font-size: 8pt; color: #64748b; padding: 18px 0;">&nbsp;</div>
                         @endif
-                    </td>
-                    <td style="width: 12%; vertical-align: bottom; text-align: right; font-size: 7.5pt; color: #334155; padding-left: 4px;">
-                        1/1
                     </td>
                 </tr>
             </table>
@@ -148,28 +149,29 @@
     <tbody>
         @foreach($items as $it)
             <tr>
-                <td style="border-right: 1px solid {{ $p }}; padding: 6px 6px; font-size: 7.4pt; color: #334155; vertical-align: top; font-family: 'DejaVu Sans Mono', monospace;">
+                <td style="border-right: 1px solid {{ $p }}; @if($isMultiPageTable) border-bottom: 0.6px solid #cbd5e1; @endif padding: 5px 6px; font-size: 7.4pt; color: #334155; vertical-align: top; font-family: 'DejaVu Sans Mono', monospace;">
                     {{ $it['ref'] }}
                 </td>
-                <td style="border-right: 1px solid {{ $p }}; padding: 6px 7px; font-size: 7.6pt; color: #0f172a; vertical-align: top;">
+                <td style="border-right: 1px solid {{ $p }}; @if($isMultiPageTable) border-bottom: 0.6px solid #cbd5e1; @endif padding: 5px 7px; font-size: 7.6pt; color: #0f172a; vertical-align: top;">
                     <div style="font-weight: 700; text-transform: uppercase;">{{ $it['label'] }}</div>
                     @if(!empty($it['sub']))
                         <div style="font-size: 6.4pt; color: #64748b; margin-top: 1px;">{{ $it['sub'] }}</div>
                     @endif
                 </td>
-                <td style="border-right: 1px solid {{ $p }}; padding: 6px 6px; font-size: 7.6pt; font-weight: 700; color: #0f172a; text-align: center; vertical-align: top;">
+                <td style="border-right: 1px solid {{ $p }}; @if($isMultiPageTable) border-bottom: 0.6px solid #cbd5e1; @endif padding: 5px 6px; font-size: 7.6pt; font-weight: 700; color: #0f172a; text-align: center; vertical-align: top;">
                     {{ rtrim(rtrim(number_format((float) $it['qty'], 3, ',', ' '), '0'), ',') }}
                 </td>
-                <td style="border-right: 1px solid {{ $p }}; padding: 6px 6px; font-size: 7.6pt; color: #1e293b; text-align: right; vertical-align: top;">
+                <td style="border-right: 1px solid {{ $p }}; @if($isMultiPageTable) border-bottom: 0.6px solid #cbd5e1; @endif padding: 5px 6px; font-size: 7.6pt; color: #1e293b; text-align: right; vertical-align: top;">
                     {{ number_format((float) $it['unit_price'], 0, ',', ' ') }}
                 </td>
-                <td style="padding: 6px 7px; font-size: 7.6pt; font-weight: 700; color: #0f172a; text-align: right; vertical-align: top;">
+                <td style="@if($isMultiPageTable) border-bottom: 0.6px solid #cbd5e1; @endif padding: 5px 7px; font-size: 7.6pt; font-weight: 700; color: #0f172a; text-align: right; vertical-align: top;">
                     {{ number_format((float) $it['total'], 0, ',', ' ') }}
                 </td>
             </tr>
         @endforeach
 
-        {{-- Ligne de prolongement des filets verticaux comme sur le modèle papier --}}
+        @if($fillerHeight > 0)
+        {{-- Ligne de prolongement des filets verticaux uniquement sur les factures courtes (1 page) --}}
         <tr>
             <td style="border-right: 1px solid {{ $p }}; height: {{ $fillerHeight }}px;">&nbsp;</td>
             <td style="border-right: 1px solid {{ $p }}; height: {{ $fillerHeight }}px;">&nbsp;</td>
@@ -177,6 +179,7 @@
             <td style="border-right: 1px solid {{ $p }}; height: {{ $fillerHeight }}px;">&nbsp;</td>
             <td style="height: {{ $fillerHeight }}px;">&nbsp;</td>
         </tr>
+        @endif
     </tbody>
 </table>
 
@@ -229,4 +232,24 @@
             {!! nl2br(e($notesText)) !!}
         </div>
     @endif
+
+    {{-- Double bloc signatures (POUR ACQUIT / LE FOURNISSEUR) en fin de dernière page --}}
+    <table style="width: 100%; border-collapse: collapse; border: 1.2px solid {{ $p }}; margin-top: 12px;">
+        <tr>
+            <td style="width: 50%; border-right: 1.2px solid {{ $p }}; padding: 7px 10px; vertical-align: top;">
+                <div style="font-size: 7.8pt; font-weight: 900; color: {{ $p }}; text-transform: uppercase; letter-spacing: 0.4px;">
+                    {{ $sigLeftLabel }}
+                </div>
+                <div style="height: {{ $sigHeight }};">&nbsp;</div>
+                <div style="font-size: 7pt; color: #475569;">Signature et cachet</div>
+            </td>
+            <td style="width: 50%; padding: 7px 10px; vertical-align: top;">
+                <div style="font-size: 7.8pt; font-weight: 900; color: {{ $p }}; text-transform: uppercase; letter-spacing: 0.4px;">
+                    {{ $sigRightLabel }}
+                </div>
+                <div style="height: {{ $sigHeight }};">&nbsp;</div>
+                <div style="font-size: 7pt; color: #475569;">Signature et cachet</div>
+            </td>
+        </tr>
+    </table>
 </div>
