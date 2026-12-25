@@ -273,12 +273,6 @@
         </tr>
     </table>
 
-    @if($notesText !== '')
-        <div style="margin-top: 10px; border-top: 1px solid {{ $p }}; padding-top: 6px; font-size: {{ round(max(6.5, $totFont - 1.2), 1) }}pt; font-weight: {{ $totWeight }}; color: #334155; line-height: 1.4;">
-            {!! nl2br(e($notesText)) !!}
-        </div>
-    @endif
-
     {{-- Double bloc signatures (POUR ACQUIT / LE FOURNISSEUR) en fin de dernière page --}}
     <table style="width: 100%; border-collapse: collapse; border: 1.2px solid {{ $p }}; margin-top: 12px;">
         <tr>

@@ -95,6 +95,28 @@
                     </td>
                 </tr>
             </table>
+        @elseif($m === 'dima_distribution')
+            @php
+                $dimaSigH = (strtoupper((string) ($paperSize ?? 'A4')) === 'A5') ? '38px' : '52px';
+            @endphp
+            <table style="width: 100%; border-collapse: collapse; border: 1.2px solid {{ $p }}; margin-top: 4px;">
+                <tr>
+                    <td style="width: 50%; border-right: 1.2px solid {{ $p }}; padding: 7px 10px; vertical-align: top;">
+                        <div style="font-size: {{ $sigFont }}pt; font-weight: {{ $sigWeight }}; color: {{ $p }}; text-transform: uppercase; letter-spacing: 0.4px;">
+                            {{ $sigClient }}
+                        </div>
+                        <div style="height: {{ $dimaSigH }};">&nbsp;</div>
+                        <div style="font-size: {{ round(max(6.0, $sigFont - 0.6), 1) }}pt; color: #475569;">Signature et cachet</div>
+                    </td>
+                    <td style="width: 50%; padding: 7px 10px; vertical-align: top;">
+                        <div style="font-size: {{ $sigFont }}pt; font-weight: {{ $sigWeight }}; color: {{ $p }}; text-transform: uppercase; letter-spacing: 0.4px;">
+                            {{ $sigBoutique }}
+                        </div>
+                        <div style="height: {{ $dimaSigH }};">&nbsp;</div>
+                        <div style="font-size: {{ round(max(6.0, $sigFont - 0.6), 1) }}pt; color: #475569;">Signature et cachet</div>
+                    </td>
+                </tr>
+            </table>
         @else
             <table class="signatures-table">
                 <tr>

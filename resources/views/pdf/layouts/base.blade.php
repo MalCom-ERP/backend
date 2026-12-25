@@ -26,7 +26,7 @@
     @endphp
     <style>
         @page {
-            margin: @yield('page_margin', '12mm 14mm 24mm 14mm');
+            margin: @yield('page_margin', '12mm 14mm 26mm 14mm');
             size: {{ $paperSizePage }} @yield('orientation', 'portrait');
         }
 
@@ -319,16 +319,16 @@
         /* Fixed footer on all pages */
         .doc-footer-fixed {
             position: fixed;
-            bottom: -17mm;
+            bottom: -19mm;
             left: 0;
             right: 0;
             text-align: center;
-            font-size: 6.5pt;
-            color: #94a3b8;
-            line-height: 1.4;
+            font-size: 6.6pt;
+            color: #334155;
+            line-height: 1.35;
             border-top: 1px solid #e2e8f0;
             padding-top: 4px;
-            padding-right: 62px;
+            padding-right: 68px;
         }
 
         /* Standard flow footer */

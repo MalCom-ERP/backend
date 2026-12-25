@@ -5,7 +5,11 @@
 @section('fixed_footer')
     @php
         $docTheme = $docTheme ?? \App\Support\DocumentTheme::fromBoutique($boutique ?? null);
-        $notesFooter = !empty($docTheme['footer_facture']) ? $docTheme['footer_facture'] : ($boutique->footer_facture ?? 'Document officiel certifié conforme émis par MalCom Cloud v2.0 • Facture originale');
+        $notesFooter = !empty($docTheme['footer_facture'])
+            ? $docTheme['footer_facture']
+            : (!empty($docTheme['conditions_vente'])
+                ? $docTheme['conditions_vente']
+                : ($boutique->footer_facture ?? 'Document officiel certifié conforme émis par MalCom Cloud v2.0 • Facture originale'));
     @endphp
     @include('pdf.partials.footer', [
         'extraNote' => $notesFooter
@@ -291,16 +295,8 @@
     <table style="width: 100%; border-collapse: collapse; margin-top: 4px;">
         <tr>
             <td style="width: 52%; vertical-align: top; padding-right: 15px;">
-                <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; padding: 8px 10px;">
-                    <div style="font-size: 6.5pt; font-weight: 700; color: #64748b; text-transform: uppercase; margin-bottom: 3px;">
-                        CONDITIONS DE VENTE & MENTIONS LÉGALES
-                    </div>
-                    <div style="font-size: 6.5pt; color: #64748b; line-height: 1.35;">
-                        {!! nl2br(e($notesBas !== '' ? $notesBas : "Les marchandises vendues ne sont ni reprises ni échangées après 48h. Propriété des biens réservée jusqu'au complet encaissement.")) !!}
-                    </div>
-                    <div style="font-size: 6pt; color: #94a3b8; margin-top: 4px;">
-                        Régime fiscal : Exonération de TVA selon réglementation UEMOA / Commerce de détail.
-                    </div>
+                <div style="font-size: 6.3pt; color: #64748b; line-height: 1.35; padding-top: 4px;">
+                    Régime fiscal : Exonération de TVA selon réglementation UEMOA / Commerce de détail.
                 </div>
             </td>
             <td style="width: 48%; vertical-align: top;">

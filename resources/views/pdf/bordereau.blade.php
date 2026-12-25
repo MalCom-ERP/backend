@@ -3,8 +3,14 @@
 @section('title', 'Bordereau de Livraison N° ' . str_pad((string) $vente->id, 6, '0', STR_PAD_LEFT))
 
 @section('fixed_footer')
+    @php
+        $docTheme = $docTheme ?? \App\Support\DocumentTheme::fromBoutique($boutique ?? null);
+        $notesFooter = !empty($docTheme['footer_facture'])
+            ? $docTheme['footer_facture']
+            : ($boutique->footer_bordereau ?? "Bordereau officiel de livraison • Vérifiez les quantités et l'état des articles à la réception");
+    @endphp
     @include('pdf.partials.footer', [
-        'extraNote' => $boutique->footer_bordereau ?? 'Bordereau officiel de livraison • Vérifiez les quantités et l\'état des articles à la réception'
+        'extraNote' => $notesFooter
     ])
 @endsection
 
@@ -37,6 +43,7 @@
         $outerBorder = match ($activeModele) {
             'carnet_uemoa' => "1.8px solid {$p}",
             'industriel_grille' => "1.6px solid {$p}",
+            'dima_distribution' => "1.2px solid {$p}",
             'prestige_or' => "1.2px solid {$s}",
             'minimal_swiss' => "1px solid {$p}",
             default => "1.4px solid {$blColor}",
@@ -44,6 +51,7 @@
         $cellBorder = match ($activeModele) {
             'carnet_uemoa' => "1px dotted {$p}",
             'industriel_grille' => "1px solid #64748b",
+            'dima_distribution' => "1px solid {$p}",
             'prestige_or' => "0.8px solid #d6d3d1",
             'minimal_swiss' => "0.8px solid #d4d4d8",
             default => "0.8px solid #cbd5e1",
@@ -51,27 +59,24 @@
         $infoBg = in_array($activeModele, ['corporate_bandeau', 'prestige_or'], true) ? $bg : '#ffffff';
 
         $thBg = match ($activeModele) {
-            'carnet_uemoa' => $bg,
-            'minimal_swiss' => $bg,
+            'carnet_uemoa', 'minimal_swiss', 'prestige_or', 'dima_distribution' => ($activeModele === 'dima_distribution' ? '#f8fafc' : $bg),
             'industriel_grille' => '#e2e8f0',
-            'prestige_or' => $bg,
             default => $blColor,
         };
         $thColor = match ($activeModele) {
-            'carnet_uemoa', 'minimal_swiss', 'industriel_grille', 'prestige_or' => $p,
+            'carnet_uemoa', 'minimal_swiss', 'industriel_grille', 'prestige_or', 'dima_distribution' => $p,
             default => '#ffffff',
         };
         $thBorder = match ($activeModele) {
             'carnet_uemoa' => "1.2px solid {$p}",
             'minimal_swiss' => "1px solid #d4d4d8",
-            'industriel_grille' => "1px solid {$p}",
+            'industriel_grille', 'dima_distribution' => "1px solid {$p}",
             'prestige_or' => "1px solid #d6d3d1",
             default => "1px solid {$blColor}",
         };
         $tdBorder = match ($activeModele) {
-            'carnet_uemoa' => "1px solid {$p}",
+            'carnet_uemoa', 'industriel_grille', 'dima_distribution' => "1px solid {$p}",
             'minimal_swiss' => "0.8px solid #d4d4d8",
-            'industriel_grille' => "1px solid {$p}",
             'prestige_or' => "0.8px solid #d6d3d1",
             default => "0.9px solid #94a3b8",
         };
@@ -80,6 +85,8 @@
         $showEmptyRows = ($activeModele === 'carnet_uemoa' && !empty($docTheme['afficher_lignes_vides']));
         $itemsCount = count($vente->detailVentes ?? []);
         $emptyRowsCount = ($showEmptyRows && $itemsCount < $carnetMinRows) ? ($carnetMinRows - $itemsCount) : 0;
+        $isDima = ($activeModele === 'dima_distribution');
+        $dimaFillerHeight = ($isDima && $itemsCount < 10) ? ((10 - $itemsCount) * 22) : 0;
 
         $sigHeight = (strtoupper((string) ($paperSize ?? 'A4')) === 'A5') ? '42px' : '54px';
         $rawCfg = (is_array($boutique?->facture_config ?? null)) ? $boutique->facture_config : [];
@@ -93,14 +100,23 @@
 
     {{-- 1. En-tête dynamique de la boutique selon le modèle actif (sans montant) --}}
     @include('pdf.partials.header', [
-        'docTitle' => 'BORDEREAU DE LIVRAISON',
+        'docTitle' => $isDima ? 'BORDEREAU DE LIVRAISON N°' : 'BORDEREAU DE LIVRAISON',
         'docNumber' => $activeModele === 'carnet_uemoa' ? $blSerial : ($activeModele === 'default' ? null : $blNum),
         'docDate' => $dateLiv,
+        'docDateRaw' => $vente->date_vente,
+        'headerClientBox' => $isDima ? $party : null,
+        'dimaAttachToTable' => $isDima,
         'metaRows' => [],
         'hideHeaderMeta' => true,
         'heroAmount' => null,
     ])
 
+    @if($isDima)
+        <div style="border: 1.2px solid {{ $p }}; border-bottom: none; background-color: #ffffff; padding: 4px 10px; font-size: 7.6pt; color: #334155;">
+            <strong style="color: {{ $p }};">Référence facture :</strong>
+            <span style="font-family: 'DejaVu Sans Mono', monospace; font-weight: 800; color: {{ $p }};">{{ $refFacture }}</span>
+        </div>
+    @else
     {{-- 2. Cartouche d'informations de livraison (grille 2 colonnes x 3 lignes, sans prix) --}}
     <table style="width: 100%; border-collapse: collapse; border: {{ $outerBorder }}; background-color: {{ $infoBg }}; margin-top: 6px; margin-bottom: 12px;">
         <tr>
@@ -151,6 +167,7 @@
     <div style="font-size: 8.5pt; font-weight: 900; color: {{ $activeModele === 'default' ? $blColor : $p }}; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 5px;">
         DÉTAIL DES ARTICLES À LIVRER
     </div>
+    @endif
 
     {{-- 4. Tableau quadrillé 5 colonnes (AUCUN prix ni montant) --}}
     <table style="width: 100%; border-collapse: collapse; border: {{ $outerBorder }}; margin-bottom: 10px;">
@@ -223,6 +240,16 @@
                     <td style="border: {{ $tdBorder }}; height: 22px;">&nbsp;</td>
                 </tr>
             @endfor
+
+            @if($dimaFillerHeight > 0)
+                <tr>
+                    <td style="border-left: 1px solid {{ $p }}; border-right: 1px solid {{ $p }}; height: {{ $dimaFillerHeight }}px;">&nbsp;</td>
+                    <td style="border-right: 1px solid {{ $p }}; height: {{ $dimaFillerHeight }}px;">&nbsp;</td>
+                    <td style="border-right: 1px solid {{ $p }}; height: {{ $dimaFillerHeight }}px;">&nbsp;</td>
+                    <td style="border-right: 1px solid {{ $p }}; height: {{ $dimaFillerHeight }}px;">&nbsp;</td>
+                    <td style="border-right: 1px solid {{ $p }}; height: {{ $dimaFillerHeight }}px;">&nbsp;</td>
+                </tr>
+            @endif
         </tbody>
     </table>
 

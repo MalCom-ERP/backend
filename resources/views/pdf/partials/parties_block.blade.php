@@ -192,6 +192,65 @@
             </td>
         </tr>
     </table>
+@elseif($m === 'dima_distribution')
+    @if(!empty($skipPartyCard))
+        @php
+            $dimaCols = array_slice($detailsRows, 0, 4);
+            $dimaColW = round(100 / max(1, count($dimaCols)), 2);
+        @endphp
+        @if(!empty($dimaCols))
+            <table style="width: 100%; border-collapse: collapse; border: 1.2px solid {{ $p }}; margin-bottom: 10px;">
+                <tr>
+                    @foreach($dimaCols as $idx => $row)
+                        <th style="width: {{ $dimaColW }}%; background-color: #f8fafc; color: {{ $p }}; font-size: 6.3pt; font-weight: 800; text-transform: uppercase; border-bottom: 1px solid {{ $p }}; @if($idx > 0) border-left: 1px solid {{ $p }}; @endif padding: 4px 7px; text-align: left;">
+                            {{ $row['label'] }}
+                        </th>
+                    @endforeach
+                </tr>
+                <tr>
+                    @foreach($dimaCols as $idx => $row)
+                        <td style="@if($idx > 0) border-left: 1px solid {{ $p }}; @endif padding: 5px 7px; font-size: 7.6pt; font-weight: 800; color: {{ $row['color'] ?? '#0f172a' }}; background-color: #ffffff;">
+                            @if(!empty($row['is_html'])) {!! $row['value'] !!} @else {{ $row['value'] }} @endif
+                        </td>
+                    @endforeach
+                </tr>
+            </table>
+        @endif
+    @else
+        <table style="width: 100%; border-collapse: collapse; margin-bottom: 10px;">
+            <tr>
+                <td style="width: 48%; vertical-align: top; border: 1.2px solid {{ $p }}; background-color: #ffffff; padding: 8px 11px;">
+                    <div style="font-size: 6.4pt; font-weight: 800; color: {{ $p }}; text-transform: uppercase; letter-spacing: 0.5px; border-bottom: 1px solid {{ $p }}; padding-bottom: 2px; margin-bottom: 4px;">
+                        {{ $partyTitle }}
+                    </div>
+                    <div style="font-size: {{ $clientNameFont }}pt; font-weight: {{ $clientNameWeight }}; color: {{ $p }}; text-transform: uppercase;">
+                        {{ $partyName }}
+                    </div>
+                    <div style="font-size: {{ $clientFont }}pt; font-weight: {{ $clientWeight }}; color: #334155; margin-top: 3px; line-height: 1.4;">
+                        @foreach($partyLines as $line)
+                            <div>{!! $line !!}</div>
+                        @endforeach
+                    </div>
+                </td>
+                <td style="width: 4%;"></td>
+                <td style="width: 48%; vertical-align: top; border: 1.2px solid {{ $p }}; background-color: #ffffff; padding: 8px 11px;">
+                    <div style="font-size: 6.4pt; font-weight: 800; color: {{ $p }}; text-transform: uppercase; letter-spacing: 0.5px; border-bottom: 1px solid {{ $p }}; padding-bottom: 2px; margin-bottom: 4px;">
+                        {{ $detailsTitle }}
+                    </div>
+                    <table style="width: 100%; border: none; font-size: 7.4pt; margin-top: 2px;">
+                        @foreach($detailsRows as $row)
+                            <tr>
+                                <td style="color: #475569; padding: 1.5px 0;">{{ $row['label'] }} :</td>
+                                <td style="text-align: right; font-weight: 700; color: {{ $row['color'] ?? $p }}; padding: 1.5px 0;">
+                                    @if(!empty($row['is_html'])) {!! $row['value'] !!} @else {{ $row['value'] }} @endif
+                                </td>
+                            </tr>
+                        @endforeach
+                    </table>
+                </td>
+            </tr>
+        </table>
+    @endif
 @else
     {{-- Modèle Classique MalCom (default) --}}
     <table class="info-card-table">

@@ -252,6 +252,145 @@
             </div>
         @endif
     </div>
+@elseif($m === 'dima_distribution')
+    {{-- Style Distribution & Négoce : identité encadrée gauche + cadre client/métadonnées droite + onglet n° & date longue --}}
+    @php
+        $dimaDateCarbon = isset($docDateRaw) ? \Carbon\Carbon::parse($docDateRaw) : now();
+        $dimaDateLongFr = $dimaDateCarbon->locale('fr')->translatedFormat('l d F Y');
+        $dimaAttach = !empty($dimaAttachToTable);
+        $dimaClientBox = is_array($headerClientBox ?? null) ? $headerClientBox : null;
+        $clientFontH = (float) ($docTheme['taille_police_client'] ?? 8.0);
+        $clientNameFontH = round($clientFontH * 1.2, 1);
+        $clientWeightH = !empty($docTheme['client_en_gras']) ? '700' : '400';
+        $clientNameWeightH = !empty($docTheme['client_en_gras']) ? '900' : '400';
+    @endphp
+    <table style="width: 100%; border-collapse: collapse; margin-bottom: 8px;">
+        <tr>
+            <td style="width: 50%; vertical-align: top; padding-right: 18px;">
+                <div style="margin-bottom: 6px;">
+                    @if(!empty($docTheme['logo']))
+                        <div style="display: inline-block; border: 1.5px solid {{ $p }}; padding: 4px 6px;">
+                            <img src="{{ $docTheme['logo'] }}" style="max-height: 48px; max-width: 120px; object-fit: contain; display: block;">
+                        </div>
+                    @else
+                        <div style="display: inline-block; border: 2px solid {{ $p }}; padding: 6px 12px; font-size: 16pt; font-weight: 900; color: {{ $p }}; letter-spacing: 1px;">
+                            {{ $docTheme['sigle'] ?? 'MB' }}
+                        </div>
+                    @endif
+                </div>
+                <div style="font-size: {{ round($enteteFont * 1.45, 1) }}pt; font-weight: {{ $enteteTitleWeight }}; color: {{ $p }}; text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 5px;">
+                    {{ $docTheme['nom'] ?? ($boutique->nom ?? 'MA BOUTIQUE') }}
+                </div>
+                <div style="font-size: {{ $enteteFont }}pt; font-weight: {{ $enteteWeight }}; color: #1e293b; line-height: 1.42;">
+                    @if(!empty($docTheme['adresse']))
+                        <div>{{ $docTheme['adresse'] }}</div>
+                    @endif
+                    @if(!empty($docTheme['complement_adresse']))
+                        <div>{{ $docTheme['complement_adresse'] }}</div>
+                    @endif
+                    @if(!empty($docTheme['ville_pays']))
+                        <div>{{ $docTheme['ville_pays'] }}</div>
+                    @endif
+                    @if($telDisplay !== '')
+                        <div>Tél : {{ $telDisplay }}</div>
+                    @endif
+                    @if(!empty($docTheme['email']))
+                        <div>Email : {{ $docTheme['email'] }}</div>
+                    @endif
+                    @if(!empty($docTheme['rccm']))
+                        <div>RCCM : {{ $docTheme['rccm'] }}</div>
+                    @endif
+                    @if(!empty($docTheme['nif']))
+                        <div>NIF : {{ $docTheme['nif'] }}</div>
+                    @endif
+                </div>
+                @if($subtitleText !== '')
+                    <div style="font-size: 6.5pt; color: #475569; margin-top: 6px; line-height: 1.35;">
+                        {{ $subtitleText }}
+                    </div>
+                @endif
+            </td>
+
+            <td style="width: 50%; vertical-align: top; padding-top: 22px;">
+                <table style="width: 100%; border-collapse: collapse;">
+                    <tr>
+                        <td style="width: 100%; border: 1.2px solid {{ $p }}; padding: 10px 14px; vertical-align: top;">
+                            @if($dimaClientBox !== null)
+                                @if(!empty($dimaClientBox['visible']))
+                                    <div style="font-size: {{ $clientNameFontH }}pt; font-weight: {{ $clientNameWeightH }}; color: {{ $p }}; text-transform: uppercase; margin-bottom: 4px;">
+                                        {{ $dimaClientBox['nom'] ?? '' }}
+                                    </div>
+                                    @if(!empty($dimaClientBox['adresse']))
+                                        <div style="font-size: {{ $clientFontH }}pt; font-weight: {{ $clientWeightH }}; color: #0f172a; text-transform: uppercase; line-height: 1.35;">
+                                            {{ $dimaClientBox['adresse'] }}
+                                        </div>
+                                    @endif
+                                    @if(!empty($dimaClientBox['telephone']))
+                                        <div style="font-size: {{ $clientFontH }}pt; font-weight: {{ $clientWeightH }}; color: #334155; margin-top: 5px;">
+                                            Tél. : {{ $dimaClientBox['telephone'] }}
+                                        </div>
+                                    @endif
+                                @else
+                                    <div style="font-size: 8pt; color: #64748b; padding: 16px 0;">&nbsp;</div>
+                                @endif
+                            @else
+                                @if(!empty($metaRows))
+                                    <table style="width: 100%; border: none; font-size: 7.6pt; color: #1e293b;">
+                                        @foreach($metaRows as $row)
+                                            <tr>
+                                                <td style="color: #475569; padding: 2px 6px 2px 0; font-weight: 600;">{{ $row['label'] }} :</td>
+                                                <td style="text-align: right; font-weight: 800; color: {{ $p }}; padding: 2px 0;">
+                                                    @if(!empty($row['is_html'])) {!! $row['value'] !!} @else {{ $row['value'] }} @endif
+                                                </td>
+                                            </tr>
+                                        @endforeach
+                                    </table>
+                                @endif
+                                @if(!empty($heroAmount))
+                                    <div style="margin-top: 6px; padding-top: 5px; border-top: 1px solid {{ $p }}; text-align: right;">
+                                        <span style="font-size: 6.4pt; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: 0.4px;">{{ $heroAmountLabel }} :</span>
+                                        <strong style="font-size: 10pt; font-weight: 900; color: {{ $p }}; margin-left: 6px;">{{ $heroAmount }}</strong>
+                                    </div>
+                                @endif
+                            @endif
+                        </td>
+                    </tr>
+                </table>
+                @if($dimaClientBox !== null && !empty($dimaClientBox['visible']) && (!empty($dimaClientBox['rccm']) || !empty($dimaClientBox['nif'])))
+                    <div style="margin-top: 5px; font-size: 7.3pt; color: #0f172a; line-height: 1.4;">
+                        @if(!empty($dimaClientBox['rccm']))
+                            <div><strong>N° RCCM :</strong> {{ $dimaClientBox['rccm'] }}</div>
+                        @endif
+                        @if(!empty($dimaClientBox['nif']))
+                            <div><strong>N° NIF :</strong> {{ $dimaClientBox['nif'] }}</div>
+                        @endif
+                    </div>
+                @endif
+            </td>
+        </tr>
+    </table>
+
+    <table style="width: 100%; border-collapse: collapse; margin-top: 6px; margin-bottom: {{ $dimaAttach ? '0' : '10px' }};">
+        <tr>
+            <td style="width: 52%; padding: 0; vertical-align: bottom;">
+                <table style="width: 100%; border-collapse: collapse; border: 1.2px solid {{ $p }}; @if($dimaAttach) border-bottom: none; @endif">
+                    <tr>
+                        <td style="padding: 4px 10px; font-size: 8.2pt; font-weight: 900; color: {{ $p }}; text-transform: uppercase; {{ !empty($docNumber) ? 'width: 60%;' : 'width: 100%;' }}">
+                            {{ $docTitle }}
+                        </td>
+                        @if(!empty($docNumber))
+                            <td style="padding: 4px 10px; font-size: 8.4pt; font-weight: 900; color: {{ $p }}; font-family: 'DejaVu Sans Mono', monospace; text-align: right; white-space: nowrap;">
+                                {{ $docNumber }}
+                            </td>
+                        @endif
+                    </tr>
+                </table>
+            </td>
+            <td style="width: 48%; text-align: right; vertical-align: bottom; padding: 0 2px 5px 8px; font-size: 8.2pt; font-weight: 700; font-style: italic; color: {{ $p }};">
+                {{ $dimaDateLongFr }}
+            </td>
+        </tr>
+    </table>
 @else
     {{-- Modèle Classique MalCom (default) --}}
     <table class="header-table">

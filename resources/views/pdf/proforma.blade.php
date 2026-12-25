@@ -5,7 +5,11 @@
 @section('fixed_footer')
     @php
         $docTheme = $docTheme ?? \App\Support\DocumentTheme::fromBoutique($boutique ?? null);
-        $notesFooter = !empty($docTheme['footer_facture']) ? $docTheme['footer_facture'] : 'Facture Pro-Forma / Devis Commercial • Offre valable 30 jours sans déstockage physique';
+        $notesFooter = !empty($docTheme['footer_facture'])
+            ? $docTheme['footer_facture']
+            : (!empty($docTheme['conditions_vente'])
+                ? $docTheme['conditions_vente']
+                : 'Facture Pro-Forma / Devis Commercial • Offre valable 30 jours sans déstockage physique');
     @endphp
     @include('pdf.partials.footer', [
         'extraNote' => $notesFooter
@@ -193,16 +197,8 @@
     <table style="width: 100%; border-collapse: collapse; margin-top: 6px;">
         <tr>
             <td style="width: 52%; vertical-align: top; padding-right: 15px;">
-                <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; padding: 8px 10px;">
-                    <div style="font-size: 6.5pt; font-weight: 700; color: #64748b; text-transform: uppercase; margin-bottom: 3px;">
-                        MODALITÉS DE LA PROPOSITION PRO-FORMA
-                    </div>
-                    <div style="font-size: 6.5pt; color: #64748b; line-height: 1.35;">
-                        {!! nl2br(e($notesBas !== '' ? $notesBas : "La présente facture pro-forma est établie pour servir et valoir ce que de droit en vue de l'établissement d'un bon de commande, d'un virement bancaire ou de formalités administratives.")) !!}
-                    </div>
-                    <div style="font-size: 6pt; color: #94a3b8; margin-top: 4px;">
-                        Moyens acceptés à la confirmation : Espèces, Wave, Orange Money, Moov Money, Virement ou Chèque.
-                    </div>
+                <div style="font-size: 6.3pt; color: #64748b; line-height: 1.35; padding-top: 4px;">
+                    Offre valable 30 jours sans déstockage physique. Moyens acceptés à la confirmation : Espèces, Wave, Orange Money, Moov Money, Virement ou Chèque.
                 </div>
             </td>
             <td style="width: 48%; vertical-align: top;">

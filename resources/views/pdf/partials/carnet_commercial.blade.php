@@ -195,12 +195,6 @@
         </div>
     @endif
 
-    @if(!empty($docTheme['conditions_vente']))
-        <div style="margin-top: 5px; font-size: 6.5pt; color: #475569; font-style: italic; line-height: 1.35;">
-            {{ $docTheme['conditions_vente'] }}
-        </div>
-    @endif
-
     {{-- Signatures Soulignées avec espace généreux pour signature & cachet des deux côtés --}}
     @php
         $sigSpaceHeight = (strtoupper((string) ($paperSize ?? 'A4')) === 'A5') ? '48px' : '68px';

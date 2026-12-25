@@ -416,4 +416,61 @@
         border-top: 1.2px solid {{ $s }};
         color: #57534e;
     }
+@elseif($m === 'dima_distribution')
+    body {
+        font-family: {{ $font }};
+        color: #0f172a;
+    }
+    .doc-title-badge {
+        color: {{ $p }};
+        font-size: 11pt;
+        font-weight: 900;
+        letter-spacing: 0.4px;
+    }
+    .info-card-title {
+        color: {{ $p }};
+        border-bottom: 1px solid {{ $p }};
+    }
+    .table-data, .data-table, .excel-table {
+        border: 1.2px solid {{ $p }};
+    }
+    .table-data th, .data-table th, .excel-table th {
+        background-color: #f8fafc;
+        color: {{ $p }};
+        border: 1px solid {{ $p }};
+        font-weight: 800;
+    }
+    .table-data td, .data-table td, .excel-table td {
+        border-left: 1px solid {{ $p }};
+        border-right: 1px solid {{ $p }};
+        border-bottom: 0.6px solid #cbd5e1;
+        border-top: none;
+        color: #0f172a;
+    }
+    .table-data tr:nth-child(even) td,
+    .data-table tr:nth-child(even) td {
+        background-color: #ffffff;
+    }
+    .totals-table {
+        border: 1.2px solid {{ $p }};
+    }
+    .totals-table td {
+        border: none;
+        padding: 5px 10px;
+    }
+    .totals-table .highlight-row td,
+    .totals-table .grand-total td {
+        border-top: 1px solid {{ $p }};
+        background-color: #ffffff;
+    }
+    .totals-table .highlight-row .total-label,
+    .totals-table .grand-total .total-label,
+    .totals-table .highlight-row .total-amount,
+    .totals-table .grand-total .total-amount {
+        color: {{ $p }};
+    }
+    .doc-footer-fixed {
+        border-top: 1px solid {{ $p }};
+        color: #334155;
+    }
 @endif

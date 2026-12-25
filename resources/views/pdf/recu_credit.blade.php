@@ -5,7 +5,11 @@
 @section('fixed_footer')
     @php
         $docTheme = $docTheme ?? \App\Support\DocumentTheme::fromBoutique($boutique ?? null);
-        $notesFooter = !empty($docTheme['footer_facture']) ? $docTheme['footer_facture'] : ($boutique->footer_recu ?? 'Reçu officiel de suivi de compte client • Document certifié MalCom Cloud v2.0');
+        $notesFooter = !empty($docTheme['footer_facture'])
+            ? $docTheme['footer_facture']
+            : (!empty($docTheme['conditions_vente'])
+                ? $docTheme['conditions_vente']
+                : ($boutique->footer_recu ?? 'Reçu officiel de suivi de compte client • Document certifié MalCom Cloud v2.0'));
     @endphp
     @include('pdf.partials.footer', [
         'extraNote' => $notesFooter
@@ -267,16 +271,8 @@
     <table style="width: 100%; border-collapse: collapse; margin-top: 4px;">
         <tr>
             <td style="width: 52%; vertical-align: top; padding-right: 15px;">
-                <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; padding: 8px 10px;">
-                    <div style="font-size: 6.5pt; font-weight: 700; color: #64748b; text-transform: uppercase; margin-bottom: 3px;">
-                        ENGAGEMENT DE PAIEMENT & MENTIONS LÉGALES
-                    </div>
-                    <div style="font-size: 6.5pt; color: #64748b; line-height: 1.35;">
-                        {{ $boutique->footer_recu ?? 'Le présent relevé certifie les sommes perçues au titre de la vente mentionnée ci-dessus. Tout solde restant est exigible selon les termes convenus.' }}
-                    </div>
-                    <div style="font-size: 6pt; color: #94a3b8; margin-top: 4px;">
-                        Règlement direct auprès de notre caisse ou via nos canaux Mobile Money certifiés.
-                    </div>
+                <div style="font-size: 6.3pt; color: #64748b; line-height: 1.35; padding-top: 4px;">
+                    Règlement direct auprès de notre caisse ou via nos canaux Mobile Money certifiés.
                 </div>
             </td>
             <td style="width: 48%; vertical-align: top;">
