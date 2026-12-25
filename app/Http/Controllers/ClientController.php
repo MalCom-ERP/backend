@@ -124,6 +124,7 @@ class ClientController extends Controller
                 'nif' => $c->nif,
                 'rccm' => $c->rccm,
                 'notes' => $c->notes,
+                'afficher_infos_documents' => $c->afficher_infos_documents !== false,
                 'plafond_credit' => (float)($c->plafond_credit ?: 0),
                 'points_fidelite' => $points,
                 'tier' => $tier,
@@ -155,7 +156,7 @@ class ClientController extends Controller
     /**
      * Fiche Client 360° : Coordonnées, Historique des transactions, Crédits et Analyse de dette.
      */
-    public function show($id)
+    public function show(Request $request, $id)
     {
         $boutique_id = $this->getBoutiqueId();
         if (!$boutique_id) {
@@ -168,19 +169,35 @@ class ClientController extends Controller
         )->findOrFail($id);
         $boutique = Boutique::find($boutique_id);
 
-        $ventes = Vente::with(['detailVentes.produit', 'user', 'paiementsCredit'])
+        $startDate = trim((string) $request->input('start_date', ''));
+        $endDate = trim((string) $request->input('end_date', ''));
+        $typeFilter = strtolower(trim((string) $request->input('type', 'all')));
+
+        $allVentes = Vente::with(['detailVentes.produit', 'user', 'paiementsCredit'])
             ->where('client_id', $client->id)
             ->where('boutique_id', $boutique_id)
             ->orderBy('date_vente', 'desc')
             ->orderBy('id', 'desc')
             ->get();
 
-        $totalAchats = (float)$ventes->where('statut', '!=', 'annulee')->sum('montant_total');
-        $nbAchats = $ventes->where('statut', '!=', 'annulee')->count();
+        $ventesNonAnnulees = $allVentes->where('statut', '!=', 'annulee')->where('statut', '!=', 'proforma');
+        $totalAchats = (float)$ventesNonAnnulees->sum('montant_total');
+        $nbAchats = $ventesNonAnnulees->count();
         $panierMoyen = $nbAchats > 0 ? round($totalAchats / $nbAchats, 0) : 0;
 
+        // Filtrage des transactions sur la plage de dates / type si fourni
+        $ventes = $allVentes->filter(function ($v) use ($startDate, $endDate, $typeFilter) {
+            $d = $v->date_vente ? Carbon::parse($v->date_vente)->format('Y-m-d') : '';
+            if ($startDate !== '' && ($d === '' || $d < $startDate)) return false;
+            if ($endDate !== '' && ($d === '' || $d > $endDate)) return false;
+            if ($typeFilter === 'contant' && ($v->type_paiement !== 'contant' || $v->statut === 'proforma')) return false;
+            if ($typeFilter === 'credit' && ($v->type_paiement !== 'credit' || $v->statut === 'proforma')) return false;
+            if ($typeFilter === 'proforma' && $v->statut !== 'proforma') return false;
+            return true;
+        })->values();
+
         // Paiements de crédit effectués
-        $paiements = PaiementCredit::with(['user:id,name', 'vente:id,date_vente'])
+        $allPaiements = PaiementCredit::with(['user:id,name', 'vente:id,date_vente'])
             ->whereHas('vente', function ($q) use ($client, $boutique_id) {
                 $q->where('client_id', $client->id)
                   ->where('boutique_id', $boutique_id);
@@ -188,7 +205,27 @@ class ClientController extends Controller
             ->orderBy('date_paiement', 'desc')
             ->get();
 
-        // Calcul de la balance âgée de créance
+        $paiements = $allPaiements->filter(function ($p) use ($startDate, $endDate) {
+            $d = $p->date_paiement ? Carbon::parse($p->date_paiement)->format('Y-m-d') : '';
+            if ($startDate !== '' && ($d === '' || $d < $startDate)) return false;
+            if ($endDate !== '' && ($d === '' || $d > $endDate)) return false;
+            return true;
+        })->values();
+
+        $ventesPeriodeActives = $ventes->where('statut', '!=', 'annulee')->where('statut', '!=', 'proforma');
+        $periodSummary = [
+            'start_date' => $startDate !== '' ? $startDate : null,
+            'end_date' => $endDate !== '' ? $endDate : null,
+            'type' => $typeFilter ?: 'all',
+            'nb_ventes' => $ventesPeriodeActives->count(),
+            'total_ventes' => round((float) $ventesPeriodeActives->sum('montant_total'), 2),
+            'total_paye_ventes' => round((float) $ventesPeriodeActives->sum(fn ($v) => max(0, (float) $v->montant_total - (float) ($v->montant_restant ?? 0))), 2),
+            'total_credit_restant' => round((float) $ventesPeriodeActives->where('type_paiement', 'credit')->sum('montant_restant'), 2),
+            'nb_reglements' => $paiements->count(),
+            'total_reglements' => round((float) $paiements->sum('montant'), 2),
+        ];
+
+        // Calcul de la balance âgée de créance (sur le global)
         $now = Carbon::now();
         $detteTotale = 0;
         $aging = [
@@ -197,8 +234,8 @@ class ClientController extends Controller
             'over60' => 0        // > 60 jours (critique)
         ];
 
-        foreach ($ventes as $v) {
-            if ($v->type_paiement === 'credit' && ($v->montant_restant ?? 0) > 0) {
+        foreach ($allVentes as $v) {
+            if ($v->statut !== 'proforma' && $v->statut !== 'annulee' && $v->type_paiement === 'credit' && ($v->montant_restant ?? 0) > 0) {
                 $solde = (float)$v->montant_restant;
                 $detteTotale += $solde;
 
@@ -233,7 +270,7 @@ class ClientController extends Controller
             $tierColor = '#d97706';
         }
 
-        $ventesCredit = $ventes->where('type_paiement', 'credit')->where('montant_restant', '>', 0);
+        $ventesCredit = $allVentes->where('statut', '!=', 'proforma')->where('statut', '!=', 'annulee')->where('type_paiement', 'credit')->where('montant_restant', '>', 0);
 
         // Message WhatsApp préformaté avec détail des factures et dates d'échéance
         $whatsappMessage = null;
@@ -263,6 +300,7 @@ class ClientController extends Controller
 
         return response()->json([
             'client' => array_merge($client->toArray(), [
+                'afficher_infos_documents' => $client->afficher_infos_documents !== false,
                 'points_fidelite' => $points,
                 'tier' => $tier,
                 'tier_color' => $tierColor,
@@ -272,6 +310,7 @@ class ClientController extends Controller
                 'total_dette' => $detteTotale,
                 'plafond_credit' => (float)($client->plafond_credit ?: 0),
             ]),
+            'period_summary' => $periodSummary,
             'ventes' => $ventes,
             'paiements' => $paiements,
             'aging' => $aging,
@@ -299,6 +338,7 @@ class ClientController extends Controller
             'nif' => 'nullable|string|max:50',
             'rccm' => 'nullable|string|max:50',
             'notes' => 'nullable|string|max:1000',
+            'afficher_infos_documents' => 'nullable|boolean',
         ]);
 
         $nom = strtoupper(trim($request->nom));
@@ -345,6 +385,7 @@ class ClientController extends Controller
             'nif' => $request->nif,
             'rccm' => $request->rccm,
             'notes' => $request->notes,
+            'afficher_infos_documents' => $request->has('afficher_infos_documents') ? $request->boolean('afficher_infos_documents') : true,
         ]);
 
         BoutiqueCacheService::bump((int) $boutique_id, ['clients']);
@@ -379,6 +420,7 @@ class ClientController extends Controller
             'nif' => 'nullable|string|max:50',
             'rccm' => 'nullable|string|max:50',
             'notes' => 'nullable|string|max:1000',
+            'afficher_infos_documents' => 'nullable|boolean',
         ]);
 
         $nom = strtoupper(trim($request->nom));
@@ -397,7 +439,7 @@ class ClientController extends Controller
             }
         }
 
-        $client->update([
+        $updatePayload = [
             'nom' => $nom,
             'telephone' => $telephone,
             'email' => $request->email ? trim($request->email) : null,
@@ -406,13 +448,50 @@ class ClientController extends Controller
             'nif' => $request->nif,
             'rccm' => $request->rccm,
             'notes' => $request->notes,
-        ]);
+        ];
+        if ($request->has('afficher_infos_documents')) {
+            $updatePayload['afficher_infos_documents'] = $request->boolean('afficher_infos_documents');
+        }
+        $client->update($updatePayload);
 
         BoutiqueCacheService::bump((int) $boutique_id, ['clients']);
 
         return response()->json([
             'message' => 'Fiche client mise à jour avec succès',
             'client' => $client
+        ], 200);
+    }
+
+    /**
+     * Bascule l'affichage des informations du client sur les factures, pro-formas et bordereaux.
+     */
+    public function toggleDocumentVisibility(Request $request, $id)
+    {
+        $boutique_id = $this->getBoutiqueId();
+        if (!$boutique_id) {
+            return response()->json(['message' => 'Boutique non identifiée'], 400);
+        }
+
+        $request->validate([
+            'afficher_infos_documents' => 'required|boolean',
+        ]);
+
+        $client = $this->scopeToBoutique(
+            Client::whereRaw("UPPER(TRIM(COALESCE(nom, ''))) <> 'ANONYME'"),
+            (int) $boutique_id
+        )->findOrFail($id);
+
+        $client->afficher_infos_documents = $request->boolean('afficher_infos_documents');
+        $client->save();
+
+        BoutiqueCacheService::bump((int) $boutique_id, ['clients']);
+
+        return response()->json([
+            'message' => $client->afficher_infos_documents
+                ? 'Les informations de ce client s\'afficheront sur les documents.'
+                : 'Les informations de ce client sont désormais masquées sur les documents.',
+            'afficher_infos_documents' => (bool) $client->afficher_infos_documents,
+            'client' => $client,
         ], 200);
     }
 

@@ -23,10 +23,10 @@
         $refFacture = str_pad((string) $factureLinkedId, 6, '0', STR_PAD_LEFT);
         $dateLiv = \Carbon\Carbon::parse($vente->date_vente)->format('d/m/Y');
 
-        $clientNomRaw = trim((string) ($vente->client->nom ?? ''));
-        $clientNom = ($clientNomRaw !== '' && strtoupper($clientNomRaw) !== 'ANONYME') ? $clientNomRaw : '';
-        $clientAdresse = trim((string) ($vente->client->adresse ?? ''));
-        $clientTel = trim((string) ($vente->client->telephone ?? ''));
+        $party = \App\Support\DocumentTheme::resolvePartyVisibility($vente->client ?? null);
+        $clientNom = $party['visible'] && $party['nom'] !== 'CLIENT DE PASSAGE' ? $party['nom'] : '';
+        $clientAdresse = $party['adresse'];
+        $clientTel = $party['telephone'];
 
         $outerBorder = match ($activeModele) {
             'carnet_uemoa' => "1.8px solid {$p}",
@@ -198,7 +198,7 @@
                         {{ $qtyDisplay }}@if($showUnit) <span style="font-size: 6.5pt; color: #64748b; font-weight: 600;">{{ $uBase }}</span>@endif
                     </td>
                     <td style="border: {{ $tdBorder }}; padding: 7px 8px; text-align: left; font-size: 8.2pt; color: #0f172a;">
-                        <div style="font-weight: 600;">{{ $detail->designation ?: ($detail->produit?->nom ?? 'Article hors-stock') }}</div>
+                        <div style="font-weight: 600;">{{ $detail->designation ?: ($detail->produit?->nom ?? 'Article') }}</div>
                         @if(!empty($subs))
                             <div style="font-size: 6.5pt; color: #64748b; margin-top: 2px;">{{ implode(' · ', $subs) }}</div>
                         @endif

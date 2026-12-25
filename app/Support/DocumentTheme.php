@@ -91,6 +91,20 @@ class DocumentTheme
             'default_sig_client' => 'Pour le Client',
             'default_sig_boutique' => 'La Direction Générale',
         ],
+        'dima_distribution' => [
+            'id' => 'dima_distribution',
+            'name' => 'Distribution & Négoce',
+            'short_name' => 'Distribution',
+            'badge' => 'Format Distribution 5 col.',
+            'description' => 'Mise en page distribution et négoce structurée : identité à gauche, cadre client à droite, tableau encadré 5 colonnes (Réf., Désignation, Qté, P.U., Montant) et bloc totaux encadré.',
+            'primary' => '#111827',
+            'secondary' => '#1e40af',
+            'accent_bg' => '#f8fafc',
+            'is_default' => false,
+            'font_family' => "'DejaVu Sans', Helvetica, Arial, sans-serif",
+            'default_sig_client' => 'POUR ACQUIT',
+            'default_sig_boutique' => 'LE FOURNISSEUR',
+        ],
     ];
 
     /**
@@ -284,13 +298,13 @@ class DocumentTheme
             $format = 'A4';
         }
 
-        $conditionsVente = trim((string) ($config['conditions_vente'] ?? ''));
-        if ($conditionsVente === '') {
-            $conditionsVente = trim((string) ($boutique?->footer_facture ?? ''));
-        }
+        $rawConditions = trim((string) ($config['conditions_vente'] ?? ''));
+        $rawFooter = trim((string) ($config['footer_facture'] ?? $boutique?->footer_facture ?? ''));
+        $conditionsVente = $rawConditions !== '' ? $rawConditions : $rawFooter;
         if ($conditionsVente === '') {
             $conditionsVente = "Les marchandises vendues ne sont ni reprises ni échangées après 48h. Propriété des biens réservée jusqu'au complet encaissement.";
         }
+        $footerFacture = $rawFooter !== '' ? $rawFooter : $conditionsVente;
 
         $afficherMontantLettres = array_key_exists('afficher_montant_lettres', $config)
             ? (bool) $config['afficher_montant_lettres']
@@ -342,12 +356,66 @@ class DocumentTheme
             'devise' => $devise,
             'format' => $format === '80MM' ? '80mm' : $format,
             'conditions_vente' => $conditionsVente,
+            'footer_facture' => $footerFacture,
             'afficher_montant_lettres' => $afficherMontantLettres,
             'afficher_lignes_vides' => $afficherLignesVides,
             'nb_lignes_carnet' => $nbLignesCarnet,
             'libelle_signature_client' => $libSigClient,
             'libelle_signature_boutique' => $libSigBoutique,
             'stamp_color' => $modele === 'carnet_uemoa' ? $secondary : $primary,
+        ];
+    }
+
+    /**
+     * Détermine les coordonnées client visibles sur les factures, pro-formas et bordereaux.
+     * Si `afficher_infos_documents === false` sur le client, aucune coordonnée personnelle n'est exposée.
+     *
+     * @return array{visible: bool, nom: string, telephone: string, adresse: string, nif: string, rccm: string}
+     */
+    public static function resolvePartyVisibility($client): array
+    {
+        if (!$client) {
+            return [
+                'visible' => true,
+                'nom' => 'CLIENT DE PASSAGE',
+                'telephone' => '',
+                'adresse' => '',
+                'nif' => '',
+                'rccm' => '',
+            ];
+        }
+
+        $afficher = true;
+        if (is_object($client) && property_exists($client, 'afficher_infos_documents') && $client->afficher_infos_documents === false) {
+            $afficher = false;
+        } elseif (is_object($client) && method_exists($client, 'getAttribute')) {
+            $val = $client->getAttribute('afficher_infos_documents');
+            if ($val === false || $val === 0 || $val === '0') {
+                $afficher = false;
+            }
+        } elseif (is_array($client) && array_key_exists('afficher_infos_documents', $client) && !$client['afficher_infos_documents']) {
+            $afficher = false;
+        }
+
+        if (!$afficher) {
+            return [
+                'visible' => false,
+                'nom' => '',
+                'telephone' => '',
+                'adresse' => '',
+                'nif' => '',
+                'rccm' => '',
+            ];
+        }
+
+        $nomRaw = trim((string) (is_array($client) ? ($client['nom'] ?? '') : ($client->nom ?? '')));
+        return [
+            'visible' => true,
+            'nom' => ($nomRaw !== '' && strtoupper($nomRaw) !== 'ANONYME') ? $nomRaw : 'CLIENT DE PASSAGE',
+            'telephone' => trim((string) (is_array($client) ? ($client['telephone'] ?? '') : ($client->telephone ?? ''))),
+            'adresse' => trim((string) (is_array($client) ? ($client['adresse'] ?? '') : ($client->adresse ?? ''))),
+            'nif' => trim((string) (is_array($client) ? ($client['nif'] ?? '') : ($client->nif ?? ''))),
+            'rccm' => trim((string) (is_array($client) ? ($client['rccm'] ?? '') : ($client->rccm ?? ''))),
         ];
     }
 

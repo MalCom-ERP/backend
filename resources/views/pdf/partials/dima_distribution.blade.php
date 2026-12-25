@@ -1,0 +1,232 @@
+@php
+    $docTheme = $docTheme ?? \App\Support\DocumentTheme::fromBoutique($boutique ?? null);
+    $p = $docTheme['primary'] ?? '#111827';
+    $s = $docTheme['secondary'] ?? '#1e40af';
+    $devise = $docTheme['devise'] ?? ($boutique->devise ?? 'FCFA');
+
+    $docTitle = $docTitle ?? 'FACTURE N°';
+    $docNumber = $docNumber ?? '';
+    $docDateCarbon = isset($docDateRaw) ? \Carbon\Carbon::parse($docDateRaw) : now();
+    $dateLongFr = $docDateCarbon->locale('fr')->translatedFormat('l d F Y');
+
+    $party = \App\Support\DocumentTheme::resolvePartyVisibility($client ?? null);
+    $items = $items ?? [];
+    $totalMontant = (float) ($totalMontant ?? 0);
+    $subTotal = (float) ($subTotal ?? $totalMontant);
+    $remise = (float) ($remise ?? 0);
+    $totalPaid = $totalPaid ?? null;
+    $totalRestant = $totalRestant ?? null;
+    $totalLabel = $totalLabel ?? 'TOTAL HT';
+    $notesText = trim((string) ($notesText ?? ($docTheme['conditions_vente'] ?? ($boutique->footer_facture ?? ''))));
+    $legalMention = trim((string) ($legalMention ?? ''));
+    $minFillerRows = max(0, 12 - count($items));
+    $fillerHeight = $minFillerRows > 0 ? ($minFillerRows * 22) : 20;
+@endphp
+
+{{-- 1. En-tête : Identité boutique à gauche / Cadre Client encadré à droite --}}
+<table style="width: 100%; border-collapse: collapse; margin-bottom: 10px;">
+    <tr>
+        <td style="width: 50%; vertical-align: top; padding-right: 18px;">
+            <div style="margin-bottom: 6px;">
+                @if(!empty($docTheme['logo']))
+                    <div style="display: inline-block; border: 1.5px solid {{ $p }}; padding: 4px 6px;">
+                        <img src="{{ $docTheme['logo'] }}" style="max-height: 48px; max-width: 120px; object-fit: contain; display: block;">
+                    </div>
+                @else
+                    <div style="display: inline-block; border: 2px solid {{ $p }}; padding: 6px 12px; font-size: 16pt; font-weight: 900; color: {{ $p }}; letter-spacing: 1px;">
+                        {{ $docTheme['sigle'] ?? 'MB' }}
+                    </div>
+                @endif
+            </div>
+            <div style="font-size: 11.5pt; font-weight: 900; color: {{ $p }}; text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 6px;">
+                {{ $docTheme['nom'] ?? ($boutique->nom ?? 'MA BOUTIQUE') }}
+            </div>
+            <div style="font-size: 7.4pt; color: #1e293b; line-height: 1.45;">
+                @if(!empty($docTheme['adresse']))
+                    <div>{{ $docTheme['adresse'] }}</div>
+                @endif
+                @if(!empty($docTheme['complement_adresse']))
+                    <div>{{ $docTheme['complement_adresse'] }}</div>
+                @endif
+                @if(!empty($docTheme['ville_pays']))
+                    <div>{{ $docTheme['ville_pays'] }}</div>
+                @endif
+                @if(!empty($docTheme['telephones_display']))
+                    <div>Tél : {{ $docTheme['telephones_display'] }}</div>
+                @endif
+                @if(!empty($docTheme['email']))
+                    <div>Email : {{ $docTheme['email'] }}</div>
+                @endif
+                @if(!empty($docTheme['rccm']))
+                    <div>RCCM : {{ $docTheme['rccm'] }}</div>
+                @endif
+                @if(!empty($docTheme['nif']))
+                    <div>NIF : {{ $docTheme['nif'] }}</div>
+                @endif
+            </div>
+            @if(!empty($docTheme['slogan']) || $legalMention !== '')
+                <div style="font-size: 6.5pt; color: #475569; margin-top: 8px; line-height: 1.35;">
+                    @if(!empty($docTheme['slogan'])) <div>{{ $docTheme['slogan'] }}</div> @endif
+                    @if($legalMention !== '') <div>{{ $legalMention }}</div> @endif
+                </div>
+            @endif
+        </td>
+
+        <td style="width: 50%; vertical-align: top; padding-top: 26px;">
+            <table style="width: 100%; border-collapse: collapse;">
+                <tr>
+                    <td style="width: 88%; border: 1.2px solid {{ $p }}; padding: 10px 14px; min-height: 78px; vertical-align: top;">
+                        @if($party['visible'])
+                            <div style="font-size: 9.5pt; font-weight: 900; color: {{ $p }}; text-transform: uppercase; margin-bottom: 4px;">
+                                {{ $party['nom'] }}
+                            </div>
+                            @if($party['adresse'] !== '')
+                                <div style="font-size: 8.2pt; font-weight: 700; color: #0f172a; text-transform: uppercase; line-height: 1.35;">
+                                    {{ $party['adresse'] }}
+                                </div>
+                            @endif
+                            @if($party['telephone'] !== '')
+                                <div style="font-size: 7.8pt; color: #334155; margin-top: 6px;">
+                                    Tél. : {{ $party['telephone'] }}
+                                </div>
+                            @endif
+                        @else
+                            <div style="font-size: 8pt; color: #64748b; padding: 18px 0;">&nbsp;</div>
+                        @endif
+                    </td>
+                    <td style="width: 12%; vertical-align: bottom; text-align: right; font-size: 7.5pt; color: #334155; padding-left: 4px;">
+                        1/1
+                    </td>
+                </tr>
+            </table>
+            @if($party['visible'] && ($party['rccm'] !== '' || $party['nif'] !== ''))
+                <div style="margin-top: 5px; font-size: 7.3pt; color: #0f172a; line-height: 1.4;">
+                    @if($party['rccm'] !== '')
+                        <div><strong>N° RCCM :</strong> {{ $party['rccm'] }}</div>
+                    @endif
+                    @if($party['nif'] !== '')
+                        <div><strong>N° NIF :</strong> {{ $party['nif'] }}</div>
+                    @endif
+                </div>
+            @endif
+        </td>
+    </tr>
+</table>
+
+{{-- 2. Barre Numéro de Document & Date --}}
+<table style="width: 100%; border-collapse: collapse; margin-top: 6px; margin-bottom: 0;">
+    <tr>
+        <td style="width: 45%; padding: 0; vertical-align: bottom;">
+            <table style="width: 100%; border-collapse: collapse; border: 1.2px solid {{ $p }}; border-bottom: none;">
+                <tr>
+                    <td style="padding: 4px 10px; font-size: 8.2pt; font-weight: 900; color: {{ $p }}; text-transform: uppercase; width: 48%;">
+                        {{ $docTitle }}
+                    </td>
+                    <td style="padding: 4px 10px; font-size: 8.5pt; font-weight: 900; color: {{ $p }}; font-family: 'DejaVu Sans Mono', monospace; text-align: right;">
+                        {{ $docNumber }}
+                    </td>
+                </tr>
+            </table>
+        </td>
+        <td style="width: 55%; text-align: right; vertical-align: bottom; padding: 0 2px 5px 8px; font-size: 8.2pt; font-weight: 700; font-style: italic; color: {{ $p }};">
+            {{ $dateLongFr }}
+        </td>
+    </tr>
+</table>
+
+{{-- 3. Tableau encadré strictement 5 colonnes : Référence | Désignation | Qté | P.U. | Montant --}}
+<table style="width: 100%; border-collapse: collapse; border: 1.2px solid {{ $p }};">
+    <thead>
+        <tr style="border-bottom: 1px solid {{ $p }}; background-color: #f8fafc;">
+            <th style="width: 14%; border-right: 1px solid {{ $p }}; border-bottom: 1px solid {{ $p }}; padding: 5px 6px; font-size: 7.4pt; font-weight: 800; color: {{ $p }}; text-align: left;">Référence</th>
+            <th style="width: 46%; border-right: 1px solid {{ $p }}; border-bottom: 1px solid {{ $p }}; padding: 5px 7px; font-size: 7.4pt; font-weight: 800; color: {{ $p }}; text-align: left;">Désignation</th>
+            <th style="width: 10%; border-right: 1px solid {{ $p }}; border-bottom: 1px solid {{ $p }}; padding: 5px 6px; font-size: 7.4pt; font-weight: 800; color: {{ $p }}; text-align: center;">Qté</th>
+            <th style="width: 14%; border-right: 1px solid {{ $p }}; border-bottom: 1px solid {{ $p }}; padding: 5px 6px; font-size: 7.4pt; font-weight: 800; color: {{ $p }}; text-align: right;">P.U.</th>
+            <th style="width: 16%; border-bottom: 1px solid {{ $p }}; padding: 5px 7px; font-size: 7.4pt; font-weight: 800; color: {{ $p }}; text-align: right;">Montant</th>
+        </tr>
+    </thead>
+    <tbody>
+        @foreach($items as $it)
+            <tr>
+                <td style="border-right: 1px solid {{ $p }}; padding: 6px 6px; font-size: 7.4pt; color: #334155; vertical-align: top; font-family: 'DejaVu Sans Mono', monospace;">
+                    {{ $it['ref'] }}
+                </td>
+                <td style="border-right: 1px solid {{ $p }}; padding: 6px 7px; font-size: 7.6pt; color: #0f172a; vertical-align: top;">
+                    <div style="font-weight: 700; text-transform: uppercase;">{{ $it['label'] }}</div>
+                    @if(!empty($it['sub']))
+                        <div style="font-size: 6.4pt; color: #64748b; margin-top: 1px;">{{ $it['sub'] }}</div>
+                    @endif
+                </td>
+                <td style="border-right: 1px solid {{ $p }}; padding: 6px 6px; font-size: 7.6pt; font-weight: 700; color: #0f172a; text-align: center; vertical-align: top;">
+                    {{ rtrim(rtrim(number_format((float) $it['qty'], 3, ',', ' '), '0'), ',') }}
+                </td>
+                <td style="border-right: 1px solid {{ $p }}; padding: 6px 6px; font-size: 7.6pt; color: #1e293b; text-align: right; vertical-align: top;">
+                    {{ number_format((float) $it['unit_price'], 0, ',', ' ') }}
+                </td>
+                <td style="padding: 6px 7px; font-size: 7.6pt; font-weight: 700; color: #0f172a; text-align: right; vertical-align: top;">
+                    {{ number_format((float) $it['total'], 0, ',', ' ') }}
+                </td>
+            </tr>
+        @endforeach
+
+        {{-- Ligne de prolongement des filets verticaux comme sur le modèle papier --}}
+        <tr>
+            <td style="border-right: 1px solid {{ $p }}; height: {{ $fillerHeight }}px;">&nbsp;</td>
+            <td style="border-right: 1px solid {{ $p }}; height: {{ $fillerHeight }}px;">&nbsp;</td>
+            <td style="border-right: 1px solid {{ $p }}; height: {{ $fillerHeight }}px;">&nbsp;</td>
+            <td style="border-right: 1px solid {{ $p }}; height: {{ $fillerHeight }}px;">&nbsp;</td>
+            <td style="height: {{ $fillerHeight }}px;">&nbsp;</td>
+        </tr>
+    </tbody>
+</table>
+
+{{-- 4. Bloc Totaux encadré aligné à droite + Notes de bas de facture --}}
+<div class="doc-closing-block">
+    <table style="width: 100%; border-collapse: collapse; margin-top: 8px;">
+        <tr>
+            <td style="width: 56%; vertical-align: bottom; padding-right: 14px;">
+                @if(!empty($docTheme['afficher_montant_lettres']))
+                    <div style="font-size: 7.2pt; color: #334155; font-style: italic;">
+                        <strong>Arrêté à la somme de :</strong> {{ \App\Support\DocumentTheme::montantEnLettres($totalMontant, $devise) }}
+                    </div>
+                @endif
+            </td>
+            <td style="width: 44%; vertical-align: top;">
+                <table style="width: 100%; border-collapse: collapse; border: 1.2px solid {{ $p }};">
+                    @if($remise > 0)
+                        <tr>
+                            <td style="padding: 5px 10px; font-size: 7.8pt; color: #475569;">Sous-total</td>
+                            <td style="padding: 5px 10px; font-size: 7.8pt; color: #0f172a; text-align: right; font-weight: 600;">{{ number_format($subTotal, 0, ',', ' ') }} {{ $devise }}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 4px 10px; font-size: 7.8pt; color: #dc2626;">Remise</td>
+                            <td style="padding: 4px 10px; font-size: 7.8pt; color: #dc2626; text-align: right; font-weight: 600;">- {{ number_format($remise, 0, ',', ' ') }} {{ $devise }}</td>
+                        </tr>
+                    @endif
+                    <tr>
+                        <td style="padding: 7px 10px; font-size: 8.6pt; font-weight: 900; color: {{ $p }};">{{ $totalLabel }}</td>
+                        <td style="padding: 7px 10px; font-size: 9.2pt; font-weight: 900; color: {{ $p }}; text-align: right;">{{ number_format($totalMontant, 0, ',', ' ') }} {{ $devise }}</td>
+                    </tr>
+                    @if($totalPaid !== null)
+                        <tr>
+                            <td style="padding: 5px 10px; font-size: 7.8pt; color: #334155;">Montant payé</td>
+                            <td style="padding: 5px 10px; font-size: 7.8pt; color: #047857; text-align: right; font-weight: 700;">{{ number_format((float) $totalPaid, 0, ',', ' ') }} {{ $devise }}</td>
+                        </tr>
+                    @endif
+                    @if($totalRestant !== null)
+                        <tr>
+                            <td style="padding: 7px 10px; font-size: 8.4pt; font-weight: 900; color: {{ $p }};">Reste à payer</td>
+                            <td style="padding: 7px 10px; font-size: 8.8pt; font-weight: 900; color: {{ (float) $totalRestant > 0 ? '#dc2626' : '#047857' }}; text-align: right;">{{ number_format((float) $totalRestant, 0, ',', ' ') }} {{ $devise }}</td>
+                        </tr>
+                    @endif
+                </table>
+            </td>
+        </tr>
+    </table>
+
+    @if($notesText !== '')
+        <div style="margin-top: 10px; border-top: 1px solid {{ $p }}; padding-top: 6px; font-size: 6.7pt; color: #334155; line-height: 1.4;">
+            {!! nl2br(e($notesText)) !!}
+        </div>
+    @endif
+</div>

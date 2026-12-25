@@ -61,7 +61,7 @@ class FactureController extends Controller
         }
 
         $validated = $request->validate([
-            'modele_facture' => 'required|string|in:default,carnet_uemoa,corporate_bandeau,minimal_swiss,industriel_grille,prestige_or',
+            'modele_facture' => 'required|string|in:default,carnet_uemoa,corporate_bandeau,minimal_swiss,industriel_grille,prestige_or,dima_distribution',
             'format_facture' => 'nullable|string|in:A4,A5,80mm',
             'devise' => 'nullable|string|max:16',
             'couleur_principale' => 'nullable|string|max:20',
@@ -116,6 +116,21 @@ class FactureController extends Controller
                 $updateData[$field] = $validated[$field];
             }
         }
+
+        // Synchroniser les notes de bas de facture entre conditions_vente et footer_facture
+        $condNote = trim((string) ($mergedConfig['conditions_vente'] ?? ''));
+        $footNote = trim((string) ($updateData['footer_facture'] ?? $boutique->footer_facture ?? ''));
+        if ($request->has('facture_config.conditions_vente') && $condNote !== '' && !$request->filled('footer_facture')) {
+            $updateData['footer_facture'] = $condNote;
+            $mergedConfig['footer_facture'] = $condNote;
+        } elseif ($request->has('footer_facture') && $footNote !== '' && $condNote === '') {
+            $mergedConfig['conditions_vente'] = $footNote;
+            $mergedConfig['footer_facture'] = $footNote;
+        } elseif ($condNote !== '' && $footNote === '') {
+            $updateData['footer_facture'] = $condNote;
+            $mergedConfig['footer_facture'] = $condNote;
+        }
+        $updateData['facture_config'] = $mergedConfig;
 
         $boutique->update($updateData);
 
@@ -255,10 +270,15 @@ class FactureController extends Controller
             $boutique = $this->getActiveBoutique() ?: \App\Models\Boutique::first();
         }
 
+        $clientObj = $facture ? $facture->client : ($firstVente?->client ?? null);
+        $party = DocumentTheme::resolvePartyVisibility($clientObj);
+        $nomClient = $party['nom'];
+        $numeroClient = $party['telephone'];
+        $adresseClient = $party['visible'] ? ($party['adresse'] !== '' ? $party['adresse'] : 'N/A') : '';
+
         $nomBoutique = $boutique->nom ?? 'Ma Boutique';
         $adresseBoutique = $boutique->adresse ?? '-----';
         $telephoneBoutique = $boutique->telephone ?? '-----';
-        $footerFacture = $boutique->footer_facture ?? 'Merci de votre visite !';
         $descriptionFacture = $boutique->description_facture ?? $boutique->description ?? 'Commerce Général & Vente au détail';
         $couleurPrincipale = $boutique->couleur_principale ?? '#4f46e5';
         $couleurSecondaire = $boutique->couleur_secondaire ?? '#10b981';
@@ -270,10 +290,12 @@ class FactureController extends Controller
         $nomCaissier = ($firstVente && $firstVente->user) ? $firstVente->user->name : 'Caissier';
 
         $docTheme = DocumentTheme::fromBoutique($boutique);
+        $footerFacture = $docTheme['conditions_vente'] ?: ($boutique->footer_facture ?? 'Merci de votre visite !');
 
         $response = [
             'idVente' => $firstVente?->id,
             'idFacture' => $facture?->id,
+            'afficherInfosClient' => $party['visible'],
             'nomClient' => $nomClient,
             'numeroClient' => $numeroClient,
             'adresseClient' => $adresseClient,
@@ -335,8 +357,8 @@ class FactureController extends Controller
             : null;
 
         return [
-            'nomProduit' => $dv->designation ?: ($produit ? $produit->nom : 'Article hors-stock'),
-            'is_volee' => $dv->produit_id === null,
+            'nomProduit' => $dv->designation ?: ($produit ? $produit->nom : 'Article'),
+            'reference' => $dv->reference_libre ?: ($produit ? ($produit->reference ?: '#' . str_pad((string) $produit->id, 4, '0', STR_PAD_LEFT)) : '#' . str_pad((string) $dv->id, 4, '0', STR_PAD_LEFT)),
             'reference_libre' => $dv->reference_libre ?? null,
             'quantite' => $dv->quantite,
             'prixUnitaire' => $dv->prix_unitaire,
@@ -354,6 +376,69 @@ class FactureController extends Controller
             'statut_consigne' => $dv->statut_consigne ?? null,
             'type_emballage' => $produit?->type_emballage ?? null,
         ];
+    }
+
+    /**
+     * Retourne les priorités de vente / caisse POS de la boutique active.
+     */
+    public function getPosPreferences()
+    {
+        $boutique = $this->getActiveBoutique();
+        if (!$boutique) {
+            return response()->json(['message' => 'Boutique non identifiée'], 400);
+        }
+
+        $cfg = is_array($boutique->facture_config) ? $boutique->facture_config : [];
+        return response()->json([
+            'pos_default_payment_mode' => $cfg['pos_default_payment_mode'] ?? 'especes',
+            'pos_default_sale_type' => $cfg['pos_default_sale_type'] ?? 'contant',
+            'pos_allow_change_sale_type' => array_key_exists('pos_allow_change_sale_type', $cfg) ? (bool) $cfg['pos_allow_change_sale_type'] : true,
+            'pos_allow_change_payment_mode' => array_key_exists('pos_allow_change_payment_mode', $cfg) ? (bool) $cfg['pos_allow_change_payment_mode'] : true,
+            'pos_allow_credit_sale' => array_key_exists('pos_allow_credit_sale', $cfg) ? (bool) $cfg['pos_allow_credit_sale'] : true,
+        ], 200);
+    }
+
+    /**
+     * Met à jour les priorités de vente / caisse POS de la boutique active (sans écraser la config facture).
+     */
+    public function updatePosPreferences(Request $request)
+    {
+        $role = strtolower(trim((string) (Auth::user()?->role ?? '')));
+        if (!in_array($role, ['admin', 'admin1', 'super_admin', 'gestionnaire'], true)) {
+            return response()->json([
+                'message' => "Accès refusé. La configuration des priorités de vente est réservée à l'administrateur ou au gestionnaire."
+            ], 403);
+        }
+
+        $boutique = $this->getActiveBoutique();
+        if (!$boutique) {
+            return response()->json(['message' => 'Boutique non identifiée'], 400);
+        }
+
+        $validated = $request->validate([
+            'pos_default_payment_mode' => 'required|string|in:especes,wave,orange_money,moov_money,carte,mixte',
+            'pos_default_sale_type' => 'required|string|in:contant,credit',
+            'pos_allow_change_sale_type' => 'required|boolean',
+            'pos_allow_change_payment_mode' => 'required|boolean',
+            'pos_allow_credit_sale' => 'required|boolean',
+        ]);
+
+        // Si le crédit est désactivé, le type par défaut revient automatiquement à comptant
+        if (!$validated['pos_allow_credit_sale'] && $validated['pos_default_sale_type'] === 'credit') {
+            $validated['pos_default_sale_type'] = 'contant';
+        }
+
+        $cfg = is_array($boutique->facture_config) ? $boutique->facture_config : [];
+        foreach ($validated as $k => $v) {
+            $cfg[$k] = $v;
+        }
+        $boutique->facture_config = $cfg;
+        $boutique->save();
+
+        return response()->json([
+            'message' => 'Priorités de vente enregistrées avec succès !',
+            ...$validated,
+        ], 200);
     }
 
     /**

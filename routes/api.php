@@ -118,6 +118,8 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
         // Factures & Modèles Documentaires (doit précéder facturations/{annee?})
         Route::get('facturations/configuration', [FactureController::class, 'getConfiguration']);
         Route::put('facturations/configuration', [FactureController::class, 'updateConfiguration']);
+        Route::get('pos-preferences', [FactureController::class, 'getPosPreferences']);
+        Route::put('pos-preferences', [FactureController::class, 'updatePosPreferences']);
         Route::get('facturations/{annee?}', [FactureController::class, 'index']);
         Route::get('facture/{id}', [FactureController::class, 'detailFacture']);
 
@@ -129,6 +131,7 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
         Route::post('clients', [ClientController::class, 'store']);
         Route::get('clients/{id}', [ClientController::class, 'show'])->whereNumber('id');
         Route::put('clients/{id}', [ClientController::class, 'update'])->whereNumber('id');
+        Route::patch('clients/{id}/document-visibility', [ClientController::class, 'toggleDocumentVisibility'])->whereNumber('id');
         Route::delete('clients/{id}', [ClientController::class, 'destroy'])->whereNumber('id');
         Route::get('clients/{annee}', [ClientController::class, 'clientAnnee']);
 
@@ -150,6 +153,7 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
         Route::get('credits/statement/{id}', [CreditController::class, 'saleStatement']);
         Route::get('credits/statement/{id}/history', [CreditController::class, 'history']);
         Route::get('proformas', [VenteController::class, 'getProformas']);
+        Route::put('proformas/{id}', [VenteController::class, 'updateProforma'])->whereNumber('id');
         Route::post('proformas/{id}/convert', [VenteController::class, 'convertProformaToSale']);
 
         // Transferts Inter-Boutiques & Entrepôts (Axe 2)

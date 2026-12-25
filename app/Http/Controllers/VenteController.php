@@ -624,8 +624,10 @@ class VenteController extends Controller
                 if ($canSeeProfit) {
                     $facteur = max(0.001, (float) ($d->quantite_conditionnement ?: 1));
                     $qteBase = round($qte * $facteur, 3);
-                    $prixAchatBase = $prixHistoriques[$vente->id . ':' . $d->produit_id]
-                        ?? (float) ($stocksPrixAchat[$d->produit_id] ?? ($d->produit->prix_achat ?? 0));
+                    $prixAchatBase = $d->produit_id === null
+                        ? (float) ($d->prix_achat_unitaire ?? 0)
+                        : ($prixHistoriques[$vente->id . ':' . $d->produit_id]
+                            ?? (float) ($stocksPrixAchat[$d->produit_id] ?? ($d->produit->prix_achat ?? 0)));
                     $coutLigne = round($qteBase * $prixAchatBase, 2);
                     $d->setAttribute('prix_achat_unitaire', $prixAchatBase);
                     $d->setAttribute('cout_achat_ligne', $coutLigne);
@@ -1682,7 +1684,51 @@ class VenteController extends Controller
             $bonDetailsData = [];
 
             foreach ($request->produits as $item) {
-                $pId = $item['produits']['id'] ?? 0;
+                $pId = (int) ($item['produits']['id'] ?? ($item['produit_id'] ?? 0));
+                $isHorsStock = !empty($item['is_hors_stock']) || $pId <= 0;
+
+                if ($isHorsStock) {
+                    $designation = trim((string) ($item['designation'] ?? ($item['produits']['nom'] ?? ($item['nom'] ?? ''))));
+                    if ($designation === '') {
+                        throw new \Exception("La désignation est requise pour un article hors stock.");
+                    }
+                    $qteLigne = round((float) ($item['quantite'] ?? 0), 3);
+                    if ($qteLigne <= 0) {
+                        throw new \Exception("Quantité invalide pour {$designation}.");
+                    }
+                    $prixAchatU = max(0, round((float) ($item['prix_achat_unitaire'] ?? ($item['prix_achat'] ?? ($item['produits']['stock']['prix_achat'] ?? 0))), 2));
+                    $basePrice = max(0, round((float) ($item['prix'] ?? ($item['prix_vendu'] ?? ($item['prix_unitaire'] ?? 0))), 2));
+                    $surplusUnitaire = (float) ($item['surplus_unitaire'] ?? 0);
+                    $surplusLine = $surplusUnitaire * $qteLigne;
+                    $prixU = max(0, round((float) ($item['prix_vendu'] ?? ($item['prix_unitaire'] ?? ($basePrice + $surplusUnitaire))), 2));
+                    $remiseLine = (float) ($item['remise_unitaire'] ?? 0) * $qteLigne;
+                    $sumLineRemises += $remiseLine;
+
+                    $detail = new DetailVente();
+                    $detail->vente_id = $vente->id;
+                    $detail->produit_id = null;
+                    $detail->designation = $designation;
+                    $detail->reference_libre = isset($item['reference_libre']) && trim((string) $item['reference_libre']) !== ''
+                        ? trim((string) $item['reference_libre'])
+                        : null;
+                    $detail->prix_achat_unitaire = $prixAchatU;
+                    $detail->quantite = $qteLigne;
+                    $detail->quantite_restante = $qteLigne;
+                    $detail->prix_base = $basePrice;
+                    $detail->surplus_unitaire = $surplusUnitaire;
+                    $detail->surplus = $surplusLine;
+                    $detail->prix_unitaire = $prixU;
+                    $detail->montant = round($prixU * $qteLigne, 2);
+                    $detail->remise = $remiseLine;
+                    $detail->montant_total = $detail->montant;
+                    $detail->montant_paye = $detail->montant - $remiseLine;
+                    $detail->unite_vente = $item['unite_vente'] ?? 'Unité';
+                    $detail->quantite_conditionnement = 1;
+                    $detail->mode_tarif = $item['mode_tarif'] ?? 'detail';
+                    $detail->save();
+                    continue;
+                }
+
                 if ($pId && !array_key_exists($pId, $produitsCache)) {
                     $produitsCache[$pId] = Produit::find($pId);
                 }
@@ -2075,6 +2121,116 @@ class VenteController extends Controller
             'synced' => $synced,
             'errors' => $errors,
         ], 200);
+    }
+
+    /**
+     * Réajuste les articles (ajout/retrait stock et hors stock, quantités, prix, remise) d'une facture pro-forma avant conversion.
+     */
+    public function updateProforma(Request $request, $id)
+    {
+        $boutique_id = $this->getBoutiqueId();
+        if (!$boutique_id) {
+            return response()->json(['message' => 'Boutique non identifiée'], 400);
+        }
+
+        $validated = $request->validate([
+            'produits' => 'required|array|min:1',
+            'remise' => 'nullable|numeric|min:0',
+            'client_id' => 'nullable|integer|exists:clients,id',
+            'client_nom' => 'nullable|string|max:191',
+            'client_numero' => 'nullable|string|max:50',
+            'adresse' => 'nullable|string|max:191',
+        ]);
+
+        $vente = Vente::with('detailVentes')
+            ->where('id', $id)
+            ->where('boutique_id', $boutique_id)
+            ->where('statut', 'proforma')
+            ->firstOrFail();
+
+        DB::beginTransaction();
+        try {
+            if ($request->filled('client_id') || $request->filled('client_nom')) {
+                $vente->client_id = $this->resolveOrCreateClient($request->all(), (int) $boutique_id);
+            }
+
+            DetailVente::where('vente_id', $vente->id)->delete();
+
+            $totalBrut = 0.0;
+            $totalSurplus = 0.0;
+            $totalLineRemises = 0.0;
+
+            foreach ($validated['produits'] as $item) {
+                $pId = (int) ($item['produit_id'] ?? ($item['produits']['id'] ?? 0));
+                $isHorsStock = !empty($item['is_hors_stock']) || $pId <= 0;
+
+                $qte = round((float) ($item['quantite'] ?? 0), 3);
+                if ($qte <= 0) {
+                    throw new \Exception('La quantité de chaque article doit être supérieure à 0.');
+                }
+
+                $prixU = max(0, round((float) ($item['prix_unitaire'] ?? ($item['prix_vendu'] ?? ($item['prix'] ?? 0))), 2));
+                $remiseLigne = max(0, round((float) ($item['remise'] ?? 0), 2));
+                $surplusU = (float) ($item['surplus_unitaire'] ?? 0);
+                $surplusLigne = round($surplusU * $qte, 2);
+                $montantLigne = round($prixU * $qte, 2);
+
+                $designation = trim((string) ($item['designation'] ?? ($item['produits']['nom'] ?? ($item['nom'] ?? ''))));
+                if (!$isHorsStock && $designation === '') {
+                    $prod = Produit::find($pId);
+                    $designation = $prod?->nom ?? ('Article #' . $pId);
+                }
+                if ($isHorsStock && $designation === '') {
+                    throw new \Exception('La désignation est requise pour chaque article hors stock.');
+                }
+
+                $prixAchatU = max(0, round((float) ($item['prix_achat_unitaire'] ?? ($item['prix_achat'] ?? 0)), 2));
+
+                DetailVente::create([
+                    'vente_id' => $vente->id,
+                    'produit_id' => $isHorsStock ? null : $pId,
+                    'designation' => $designation,
+                    'reference_libre' => isset($item['reference_libre']) && trim((string) $item['reference_libre']) !== ''
+                        ? trim((string) $item['reference_libre'])
+                        : null,
+                    'prix_achat_unitaire' => $isHorsStock ? $prixAchatU : 0,
+                    'quantite' => $qte,
+                    'quantite_restante' => $qte,
+                    'prix_base' => $prixU,
+                    'surplus_unitaire' => $surplusU,
+                    'surplus' => $surplusLigne,
+                    'prix_unitaire' => $prixU,
+                    'montant' => $montantLigne,
+                    'remise' => $remiseLigne,
+                    'montant_total' => $montantLigne,
+                    'montant_paye' => max(0, $montantLigne - $remiseLigne),
+                    'unite_vente' => $item['unite_vente'] ?? 'Unité',
+                    'quantite_conditionnement' => max(0.001, (float) ($item['quantite_conditionnement'] ?? 1)),
+                    'mode_tarif' => $item['mode_tarif'] ?? 'detail',
+                ]);
+
+                $totalBrut += $montantLigne;
+                $totalSurplus += $surplusLigne;
+                $totalLineRemises += $remiseLigne;
+            }
+
+            $remiseGlobale = $request->has('remise') ? max(0, round((float) $request->input('remise'), 2)) : $totalLineRemises;
+            $vente->remise = $remiseGlobale;
+            $vente->surplus = round($totalSurplus, 2);
+            $vente->montant_total = max(0, round($totalBrut - $remiseGlobale, 2));
+            $vente->save();
+
+            DB::commit();
+            BoutiqueCacheService::bump((int) $boutique_id, ['ventes', 'clients']);
+
+            return response()->json([
+                'message' => 'Pro-forma mis à jour avec succès.',
+                'proforma' => $vente->fresh(['client', 'detailVentes.produit', 'user']),
+            ], 200);
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return response()->json(['message' => $e->getMessage()], 400);
+        }
     }
 
     public function convertProformaToSale(Request $request, $id)

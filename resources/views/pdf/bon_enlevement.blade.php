@@ -26,6 +26,7 @@
         };
         $emetteur = $bon->boutiqueEmettrice ?: $boutique;
         $entrepot = $bon->entrepot ?: $emetteur;
+        $party = \App\Support\DocumentTheme::resolvePartyVisibility($bon->client ?? null);
     @endphp
 
     @if($activeModele === 'carnet_uemoa')
@@ -47,9 +48,9 @@
             'carnetNumber' => $bon->reference,
             'carnetDate' => \Carbon\Carbon::parse($bon->date_emission ?? $bon->created_at)->format('d/m/Y'),
             'carnetPartyLabel' => 'Client / Porteur :',
-            'carnetPartyName' => ($bon->client && $bon->client->nom !== 'ANONYME') ? $bon->client->nom : ($bon->recepteur_nom ?: 'CLIENT / PORTEUR'),
+            'carnetPartyName' => $party['visible'] ? (($party['nom'] !== 'CLIENT DE PASSAGE') ? $party['nom'] : ($bon->recepteur_nom ?: 'CLIENT / PORTEUR')) : '',
             'carnetPartyAddress' => $entrepot->adresse ?? '',
-            'carnetPartyPhone' => $bon->recepteur_telephone ?: ($bon->client->telephone ?? ''),
+            'carnetPartyPhone' => $party['visible'] ? ($bon->recepteur_telephone ?: $party['telephone']) : '',
             'carnetItems' => $carnetItems,
             'carnetShowPrices' => false,
             'carnetTotalQty' => $totQ,
@@ -63,10 +64,11 @@
             ['label' => "Date d'Émission", 'value' => \Carbon\Carbon::parse($bon->date_emission ?? $bon->created_at)->format('d/m/Y H:i')],
             ['label' => 'Statut Retrait', 'value' => '<span class="badge ' . $statutClass . '">' . $statutLabel . '</span>', 'is_html' => true],
         ];
-        $bePartyLines = [
-            'Porteur / Réceptionnaire : <strong>' . e($bon->recepteur_nom ?: 'Non renseigné') . '</strong>',
-            'Téléphone : ' . e($bon->recepteur_telephone ?: ($bon->client->telephone ?? 'Non renseigné')),
-        ];
+        $bePartyLines = [];
+        if ($party['visible']) {
+            $bePartyLines[] = 'Porteur / Réceptionnaire : <strong>' . e($bon->recepteur_nom ?: 'Non renseigné') . '</strong>';
+            $bePartyLines[] = 'Téléphone : ' . e($bon->recepteur_telephone ?: ($party['telephone'] !== '' ? $party['telephone'] : 'Non renseigné'));
+        }
         if (!empty($bon->chauffeur_immatriculation)) {
             $bePartyLines[] = 'Véhicule / Plaque : <strong>' . e($bon->chauffeur_immatriculation) . '</strong>';
         }
@@ -88,8 +90,8 @@
     ])
 
     @include('pdf.partials.parties_block', [
-        'partyTitle' => 'CLIENT & RÉCEPTIONNAIRE / CHAUFFEUR',
-        'partyName' => ($bon->client && $bon->client->nom !== 'ANONYME') ? $bon->client->nom : ($bon->recepteur_nom ?: 'CLIENT / PORTEUR'),
+        'partyTitle' => $party['visible'] ? 'CLIENT & RÉCEPTIONNAIRE / CHAUFFEUR' : 'RETRAIT',
+        'partyName' => $party['visible'] ? (($party['nom'] !== 'CLIENT DE PASSAGE') ? $party['nom'] : ($bon->recepteur_nom ?: 'CLIENT / PORTEUR')) : '',
         'partyLines' => $bePartyLines,
         'detailsTitle' => 'DÉPÔT / ENTREPÔT DE RETRAIT',
         'detailsRows' => $beDetailsRows,

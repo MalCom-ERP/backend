@@ -31,7 +31,7 @@ class PdfController extends Controller
     public function generatePdf(Request $request)
     {
         $request->validate([
-            'type' => 'required|in:facture,bordereau,bon_enlevement,bon_commande_achat,proforma,recu_credit,inventaire,rapport_journalier,rapport_hebdomadaire,historique_ventes,ticket_z,journal,grand_livre,balance,compte_resultat,bilan',
+            'type' => 'required|in:facture,bordereau,bon_enlevement,bon_commande_achat,proforma,recu_credit,releve_client,inventaire,rapport_journalier,rapport_hebdomadaire,historique_ventes,ticket_z,journal,grand_livre,balance,compte_resultat,bilan',
             'id' => 'nullable|integer',
             'boutique_id' => 'nullable|integer',
             'start_date' => 'nullable|date',
@@ -64,6 +64,7 @@ class PdfController extends Controller
                 'bon_commande_achat' => 'pdf.bon_commande_achat',
                 'proforma' => 'pdf.proforma',
                 'recu_credit' => 'pdf.recu_credit',
+                'releve_client' => 'pdf.releve_client',
                 'inventaire' => 'pdf.inventaire',
                 'rapport_journalier' => 'pdf.rapport_journalier',
                 'rapport_hebdomadaire' => 'pdf.rapport_hebdomadaire',
@@ -121,6 +122,7 @@ class PdfController extends Controller
                 'bon_commande_achat' => 'pdf.bon_commande_achat',
                 'proforma' => 'pdf.proforma',
                 'recu_credit' => 'pdf.recu_credit',
+                'releve_client' => 'pdf.releve_client',
                 'inventaire' => 'pdf.inventaire',
                 'rapport_journalier' => 'pdf.rapport_journalier',
                 'rapport_hebdomadaire' => 'pdf.rapport_hebdomadaire',
@@ -562,6 +564,54 @@ class PdfController extends Controller
                     'strategy' => $strategy,
                     'type' => $type,
                     'date' => now()
+                ];
+
+            case 'releve_client':
+                $client = \App\Models\Client::where(function ($q) use ($boutiqueId) {
+                    $q->where('boutique_id', $boutiqueId)
+                      ->orWhere(function ($legacy) use ($boutiqueId) {
+                          $legacy->whereNull('boutique_id')
+                                 ->whereHas('ventes', fn ($vq) => $vq->where('boutique_id', $boutiqueId));
+                      });
+                })->findOrFail($id);
+
+                $startDate = trim((string) request()->input('start_date', ''));
+                $endDate = trim((string) request()->input('end_date', ''));
+
+                $ventesQ = Vente::with(['detailVentes.produit', 'user'])
+                    ->where('client_id', $client->id)
+                    ->where('boutique_id', $boutiqueId)
+                    ->where('statut', '!=', 'annulee')
+                    ->orderBy('date_vente', 'desc')
+                    ->orderBy('id', 'desc');
+                if ($startDate !== '') $ventesQ->whereDate('date_vente', '>=', $startDate);
+                if ($endDate !== '') $ventesQ->whereDate('date_vente', '<=', $endDate);
+                $ventes = $ventesQ->get();
+
+                $paiementsQ = \App\Models\PaiementCredit::with(['user', 'vente'])
+                    ->whereHas('vente', function ($q) use ($client, $boutiqueId) {
+                        $q->where('client_id', $client->id)->where('boutique_id', $boutiqueId);
+                    })
+                    ->orderBy('date_paiement', 'desc');
+                if ($startDate !== '') $paiementsQ->whereDate('date_paiement', '>=', $startDate);
+                if ($endDate !== '') $paiementsQ->whereDate('date_paiement', '<=', $endDate);
+                $paiements = $paiementsQ->get();
+
+                $actives = $ventes->where('statut', '!=', 'proforma');
+                return [
+                    'client' => $client,
+                    'boutique' => $activeBoutique,
+                    'ventes' => $ventes,
+                    'paiements' => $paiements,
+                    'totalAchats' => (float) $actives->sum('montant_total'),
+                    'totalReglements' => (float) $paiements->sum('montant'),
+                    'totalDette' => (float) $actives->where('type_paiement', 'credit')->sum('montant_restant'),
+                    'filters' => [
+                        'start_date' => $startDate !== '' ? $startDate : null,
+                        'end_date' => $endDate !== '' ? $endDate : null,
+                    ],
+                    'type' => $type,
+                    'date' => now(),
                 ];
 
             case 'recu_credit':

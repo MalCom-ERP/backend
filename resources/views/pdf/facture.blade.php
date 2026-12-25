@@ -3,8 +3,12 @@
 @section('title', 'Facture N° ' . str_pad($vente->id, 6, '0', STR_PAD_LEFT))
 
 @section('fixed_footer')
+    @php
+        $docTheme = $docTheme ?? \App\Support\DocumentTheme::fromBoutique($boutique ?? null);
+        $notesFooter = !empty($docTheme['conditions_vente']) ? $docTheme['conditions_vente'] : ($boutique->footer_facture ?? 'Document officiel certifié conforme émis par MalCom Cloud v2.0 • Facture originale');
+    @endphp
     @include('pdf.partials.footer', [
-        'extraNote' => $boutique->footer_facture ?? 'Document officiel certifié conforme émis par MalCom Cloud v2.0 • Facture originale'
+        'extraNote' => $notesFooter
     ])
 @endsection
 
@@ -18,9 +22,49 @@
         $isCredit = ($vente->type_paiement === 'credit');
         $facNum = 'FAC-' . \Carbon\Carbon::parse($vente->date_vente)->format('Y') . '-' . str_pad($vente->id, 5, '0', STR_PAD_LEFT);
         $facSerial = str_pad((string) $vente->id, 6, '0', STR_PAD_LEFT);
+        $party = \App\Support\DocumentTheme::resolvePartyVisibility($vente->client ?? null);
+        $notesBas = !empty($docTheme['conditions_vente']) ? $docTheme['conditions_vente'] : ($boutique->footer_facture ?? '');
     @endphp
 
-    @if($activeModele === 'carnet_uemoa')
+    @if($activeModele === 'dima_distribution')
+        @php
+            $dimaItems = [];
+            foreach ($vente->detailVentes as $det) {
+                $subs = [];
+                $rawImeis = $det->numeros_serie ?? [];
+                if (is_string($rawImeis)) {
+                    $dec = json_decode($rawImeis, true);
+                    $rawImeis = is_array($dec) ? $dec : [];
+                }
+                $imeisList = array_values(array_filter(is_array($rawImeis) ? $rawImeis : []));
+                if (!empty($det->numero_lot)) { $subs[] = 'Lot: ' . $det->numero_lot; }
+                if (($det->garantie_mois ?? 0) > 0) { $subs[] = 'Garantie: ' . $det->garantie_mois . ' mois'; }
+                if (!empty($imeisList)) { $subs[] = 'Série/IMEI: ' . implode(', ', $imeisList); }
+                $dimaItems[] = [
+                    'ref' => $det->reference_libre ?: ($det->produit ? ($det->produit->reference ?: '#' . str_pad((string) $det->produit->id, 4, '0', STR_PAD_LEFT)) : '#' . str_pad((string) $det->id, 4, '0', STR_PAD_LEFT)),
+                    'label' => $det->designation ?: ($det->produit?->nom ?? 'Article'),
+                    'sub' => implode(' · ', $subs),
+                    'qty' => $det->quantite,
+                    'unit_price' => $det->prix_unitaire,
+                    'total' => $det->montant_total,
+                ];
+            }
+        @endphp
+        @include('pdf.partials.dima_distribution', [
+            'docTitle' => 'FACTURE N°',
+            'docNumber' => $facNum,
+            'docDateRaw' => $vente->date_vente,
+            'client' => $vente->client,
+            'items' => $dimaItems,
+            'subTotal' => $subTotal,
+            'remise' => (float) ($vente->remise ?? 0),
+            'totalMontant' => (float) $vente->montant_total,
+            'totalPaid' => $isCredit ? $totalPaid : (float) $vente->montant_total,
+            'totalRestant' => $isCredit ? (float) ($vente->montant_restant ?? 0) : 0,
+            'totalLabel' => 'TOTAL NET',
+            'notesText' => $notesBas,
+        ])
+    @elseif($activeModele === 'carnet_uemoa')
         @php
             $carnetItems = [];
             foreach ($vente->detailVentes as $det) {
@@ -38,7 +82,7 @@
                 if (($det->montant_consigne ?? 0) > 0) { $subs[] = 'Consigne: +' . number_format($det->montant_consigne, 0, ',', ' ') . ' ' . ($docTheme['devise'] ?? 'FCFA'); }
                 $carnetItems[] = [
                     'qty' => $det->quantite,
-                    'label' => $det->designation ?: ($det->produit?->nom ?? 'Article hors-stock'),
+                    'label' => $det->designation ?: ($det->produit?->nom ?? 'Article'),
                     'sub' => implode(' · ', $subs),
                     'unit_price' => $det->prix_unitaire,
                     'total' => $det->montant_total,
@@ -50,9 +94,9 @@
             'carnetNumber' => $facSerial,
             'carnetDate' => \Carbon\Carbon::parse($vente->date_vente)->format('d/m/Y'),
             'carnetPartyLabel' => 'Doit :',
-            'carnetPartyName' => ($vente->client && $vente->client->nom !== 'ANONYME') ? $vente->client->nom : 'CLIENT DE PASSAGE',
-            'carnetPartyAddress' => $vente->client->adresse ?? '',
-            'carnetPartyPhone' => $vente->client->telephone ?? '',
+            'carnetPartyName' => $party['nom'],
+            'carnetPartyAddress' => $party['adresse'],
+            'carnetPartyPhone' => $party['telephone'],
             'carnetItems' => $carnetItems,
             'carnetShowPrices' => true,
             'carnetSubTotal' => $subTotal,
@@ -89,12 +133,15 @@
             default => 'ESPÈCES (COMPTANT)',
         };
         $dpPdf = is_array($vente->details_paiement) ? $vente->details_paiement : null;
-        $facPartyLines = ['Contact : ' . e($vente->client->telephone ?? 'Non spécifié')];
-        if (!empty($vente->client->adresse)) {
-            $facPartyLines[] = 'Adresse : ' . e($vente->client->adresse);
-        }
-        if (!empty($vente->client->nif)) {
-            $facPartyLines[] = '<span style="font-size: 7pt; color: #64748b;">NIF Client : ' . e($vente->client->nif) . '</span>';
+        $facPartyLines = [];
+        if ($party['visible']) {
+            $facPartyLines[] = 'Contact : ' . e($party['telephone'] !== '' ? $party['telephone'] : 'Non spécifié');
+            if ($party['adresse'] !== '') {
+                $facPartyLines[] = 'Adresse : ' . e($party['adresse']);
+            }
+            if ($party['nif'] !== '') {
+                $facPartyLines[] = '<span style="font-size: 7pt; color: #64748b;">NIF Client : ' . e($party['nif']) . '</span>';
+            }
         }
         $facDetailsRows = [
             ['label' => 'Mode de paiement', 'value' => $modeLibelle],
@@ -127,8 +174,8 @@
     ])
 
     @include('pdf.partials.parties_block', [
-        'partyTitle' => 'FACTURÉ À (CLIENT)',
-        'partyName' => ($vente->client && $vente->client->nom !== 'ANONYME') ? $vente->client->nom : 'CLIENT DE PASSAGE',
+        'partyTitle' => $party['visible'] ? 'FACTURÉ À (CLIENT)' : 'DESTINATAIRE',
+        'partyName' => $party['nom'],
         'partyLines' => $facPartyLines,
         'detailsTitle' => 'MODALITÉS DE RÈGLEMENT',
         'detailsRows' => $facDetailsRows,
@@ -153,11 +200,11 @@
                 <tr>
                     <td style="text-align: center; color: #94a3b8; font-size: 7pt;">{{ $lineIndex++ }}</td>
                     <td style="text-align: center; font-size: 7.5pt; color: #64748b; font-weight: 600;">
-                        {{ $detail->reference_libre ?: ($detail->produit ? '#' . str_pad($detail->produit->reference ?? $detail->produit->id, 4, '0', STR_PAD_LEFT) : 'VOLÉE') }}
+                        {{ $detail->reference_libre ?: ($detail->produit ? '#' . str_pad($detail->produit->reference ?? $detail->produit->id, 4, '0', STR_PAD_LEFT) : '#' . str_pad((string) $detail->id, 4, '0', STR_PAD_LEFT)) }}
                     </td>
                     <td>
                         <div style="font-weight: 700; color: #0f172a; text-transform: uppercase;">
-                            {{ $detail->designation ?: ($detail->produit?->nom ?? 'Article hors-stock') }}
+                            {{ $detail->designation ?: ($detail->produit?->nom ?? 'Article') }}
                         </div>
                         @if(!empty($detail->produit->categorie))
                             <div style="font-size: 6.5pt; color: #94a3b8;">
@@ -247,7 +294,7 @@
                         CONDITIONS DE VENTE & MENTIONS LÉGALES
                     </div>
                     <div style="font-size: 6.5pt; color: #64748b; line-height: 1.35;">
-                        {{ $boutique->footer_facture ?? 'Les marchandises vendues ne sont ni reprises ni échangées après 48h. Propriété des biens réservée jusqu\'au complet encaissement.' }}
+                        {!! nl2br(e($notesBas !== '' ? $notesBas : "Les marchandises vendues ne sont ni reprises ni échangées après 48h. Propriété des biens réservée jusqu'au complet encaissement.")) !!}
                     </div>
                     <div style="font-size: 6pt; color: #94a3b8; margin-top: 4px;">
                         Régime fiscal : Exonération de TVA selon réglementation UEMOA / Commerce de détail.

@@ -12,6 +12,7 @@ class Client extends Model
 
     protected $casts = [
         'boutique_id' => 'integer',
+        'afficher_infos_documents' => 'boolean',
     ];
 
     public function boutique()
