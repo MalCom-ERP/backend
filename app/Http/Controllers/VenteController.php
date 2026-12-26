@@ -2091,6 +2091,11 @@ class VenteController extends Controller
             ? (int) $request->input('entrepot_enlevement_id')
             : (int) $boutique_id;
         $enlevementAutreDepot = $genererBon && ($entrepotEnlevementId !== (int) $boutique_id);
+        $boutiqueObj = \App\Models\Boutique::with('nature')->find($boutique_id);
+        $fefoService = app(\App\Services\SuperetteFefoService::class);
+        $fefoCfg = $fefoService->isSuperetteFefoActive($boutiqueObj);
+        $isAdminForOverride = $user && method_exists($user, 'isAdminRole') ? $user->isAdminRole() : false;
+        $allowExpiredOverride = $request->boolean('allow_expired_override', false);
 
         DB::beginTransaction();
         try {
@@ -2223,6 +2228,17 @@ class VenteController extends Controller
                         if (!$stockLocked || ($dispoLocal + 0.0005) < $qteStockADeduire) {
                             throw new \Exception("Stock insuffisant pour $pNom (disponible : $dispoLocal).");
                         }
+                        if ($fefoCfg['active']) {
+                            $fefoService->checkExpiredPolicy(
+                                (int) $boutique_id,
+                                $pId,
+                                $qteStockADeduire,
+                                $fefoCfg,
+                                $allowExpiredOverride,
+                                $isAdminForOverride,
+                                $pNom
+                            );
+                        }
                         $stockLocked->quantite = max(0, round((float) $stockLocked->quantite - $qteStockADeduire, 3));
                         if ((float) $stockLocked->quantite_reserve > $stockLocked->quantite) {
                             $stockLocked->quantite_reserve = $stockLocked->quantite;
@@ -2275,6 +2291,20 @@ class VenteController extends Controller
                 $detail->mode_tarif = $item['mode_tarif'] ?? 'detail';
                 $detail->numero_lot = $trace['numero_lot'];
                 $detail->date_peremption = $trace['date_peremption'];
+                if (!$is_proforma && !$enlevementAutreDepot && $fefoCfg['active'] && $fefoCfg['enable_lots_fefo']) {
+                    $fefoDeduct = $fefoService->deductFefoLots(
+                        (int) $boutique_id,
+                        $pId,
+                        $qteStockADeduire,
+                        $fefoCfg['expired_sale_policy'] !== 'block'
+                    );
+                    if (empty($detail->numero_lot) && !empty($fefoDeduct['numero_lot'])) {
+                        $detail->numero_lot = $fefoDeduct['numero_lot'];
+                    }
+                    if (empty($detail->date_peremption) && !empty($fefoDeduct['date_expiration'])) {
+                        $detail->date_peremption = $fefoDeduct['date_expiration'];
+                    }
+                }
                 $detail->numeros_serie = !empty($trace['numeros_serie']) ? json_encode($trace['numeros_serie']) : null;
                 $detail->garantie_mois = $trace['garantie_mois'];
                 $detail->quantite_consigne = $trace['quantite_consigne'];
@@ -2351,6 +2381,16 @@ class VenteController extends Controller
                 // Génération de l'écriture comptable automatique SYSCOHADA
                 app(\App\Services\ComptaService::class)->enregistrerVente($vente);
 
+                if (is_array($request->input('applied_promotions')) && !empty($request->input('applied_promotions'))) {
+                    app(\App\Services\SuperettePromotionService::class)->recordUsages(
+                        (int) $boutique_id,
+                        (int) $vente->id,
+                        $client_id ? (int) $client_id : null,
+                        $user?->id ? (int) $user->id : null,
+                        $request->input('applied_promotions')
+                    );
+                }
+
                 if ($genererBon && !empty($bonDetailsData)) {
                     $bonEnlevement = BonEnlevement::create([
                         'reference' => BonEnlevementController::generateReference(),
@@ -2421,6 +2461,9 @@ class VenteController extends Controller
 
         $synced = [];
         $errors = [];
+        $boutiqueObjSync = \App\Models\Boutique::with('nature')->find($boutique_id);
+        $fefoServiceSync = app(\App\Services\SuperetteFefoService::class);
+        $fefoCfgSync = $fefoServiceSync->isSuperetteFefoActive($boutiqueObjSync);
 
         foreach ($request->ventes as $vData) {
             $offlineId = $vData['offline_id'] ?? null;
@@ -2559,6 +2602,15 @@ class VenteController extends Controller
                     $detail->mode_tarif = $item['mode_tarif'] ?? 'detail';
                     $detail->numero_lot = $trace['numero_lot'];
                     $detail->date_peremption = $trace['date_peremption'];
+                    if ($fefoCfgSync['active'] && $fefoCfgSync['enable_lots_fefo']) {
+                        $fefoSyncRes = $fefoServiceSync->deductFefoLots((int) $boutique_id, $pId, $qteStock, true);
+                        if (empty($detail->numero_lot) && !empty($fefoSyncRes['numero_lot'])) {
+                            $detail->numero_lot = $fefoSyncRes['numero_lot'];
+                        }
+                        if (empty($detail->date_peremption) && !empty($fefoSyncRes['date_expiration'])) {
+                            $detail->date_peremption = $fefoSyncRes['date_expiration'];
+                        }
+                    }
                     $detail->numeros_serie = !empty($trace['numeros_serie']) ? json_encode($trace['numeros_serie']) : null;
                     $detail->garantie_mois = $trace['garantie_mois'];
                     $detail->quantite_consigne = $trace['quantite_consigne'];
@@ -2601,6 +2653,16 @@ class VenteController extends Controller
 
                 // Écriture comptable SYSCOHADA
                 app(\App\Services\ComptaService::class)->enregistrerVente($vente);
+
+                if (!empty($vData['applied_promotions']) && is_array($vData['applied_promotions'])) {
+                    app(\App\Services\SuperettePromotionService::class)->recordUsages(
+                        (int) $boutique_id,
+                        (int) $vente->id,
+                        $client_id ? (int) $client_id : null,
+                        $user?->id ? (int) $user->id : null,
+                        $vData['applied_promotions']
+                    );
+                }
 
                 DB::commit();
 

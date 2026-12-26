@@ -351,6 +351,16 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
             Route::delete('/barcodes/{id}', [\App\Http\Controllers\SuperetteCatalogueController::class, 'barcodeDestroy'])->whereNumber('id')->middleware('role:admin,gestionnaire');
             Route::get('/audit-logs', [\App\Http\Controllers\SuperetteCatalogueController::class, 'auditLogsIndex']);
             Route::post('/labels/pdf', [\App\Http\Controllers\SuperetteCatalogueController::class, 'labelsPdf']);
+
+            // Lot 3 : Promotions & offres commerciales
+            Route::get('/promotions', [\App\Http\Controllers\SuperettePromotionController::class, 'index']);
+            Route::get('/promotions/active', [\App\Http\Controllers\SuperettePromotionController::class, 'activeForPos']);
+            Route::get('/promotions/usages', [\App\Http\Controllers\SuperettePromotionController::class, 'usages']);
+            Route::post('/promotions/evaluate', [\App\Http\Controllers\SuperettePromotionController::class, 'evaluate']);
+            Route::post('/promotions', [\App\Http\Controllers\SuperettePromotionController::class, 'store'])->middleware('role:admin,gestionnaire');
+            Route::put('/promotions/{id}', [\App\Http\Controllers\SuperettePromotionController::class, 'update'])->whereNumber('id')->middleware('role:admin,gestionnaire');
+            Route::post('/promotions/{id}/toggle', [\App\Http\Controllers\SuperettePromotionController::class, 'toggle'])->whereNumber('id')->middleware('role:admin,gestionnaire');
+            Route::delete('/promotions/{id}', [\App\Http\Controllers\SuperettePromotionController::class, 'destroy'])->whereNumber('id')->middleware('role:admin');
         });
 
     });
