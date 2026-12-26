@@ -365,6 +365,14 @@
         @csrf
         <div class="modal-body space-y-3">
             <div><label for="cf-nom" class="label">Nom de la filiale *</label><input id="cf-nom" type="text" name="nom" required autofocus class="field" placeholder="ex: Annexe Marché"></div>
+            <div>
+                <label for="cf-nature" class="label">Nature d'activité</label>
+                <select id="cf-nature" name="nature_id" class="field">
+                    @foreach ($natures as $n)
+                        <option value="{{ $n->id }}" @selected((int) $boutique->nature_id === (int) $n->id)>{{ $n->name }}</option>
+                    @endforeach
+                </select>
+            </div>
             <div><label for="cf-adr" class="label">Adresse</label><input id="cf-adr" type="text" name="adresse" class="field" placeholder="{{ $boutique->adresse }}"></div>
             <div><label for="cf-tel" class="label">Téléphone</label><input id="cf-tel" type="text" name="telephone" class="field" placeholder="{{ $boutique->telephone }}"></div>
         </div>

@@ -267,9 +267,10 @@ class SuperAdminController extends Controller
         $state = $root->licenceState();
         $groupBoutiques = $isFiliale ? collect([$boutique]) : collect([$boutique])->concat($filiales);
         $resetSections = $this->getResettableSections();
+        $natures = Nature::where('is_active', true)->orderBy('name')->get();
 
         return view('admin.boutiques.show', compact(
-            'boutique', 'isFiliale', 'root', 'filiales', 'users', 'owner', 'quota', 'state', 'groupBoutiques', 'resetSections'
+            'boutique', 'isFiliale', 'root', 'filiales', 'users', 'owner', 'quota', 'state', 'groupBoutiques', 'resetSections', 'natures'
         ));
     }
 
@@ -358,6 +359,7 @@ class SuperAdminController extends Controller
             'nom' => 'required|string|max:255',
             'adresse' => 'nullable|string|max:255',
             'telephone' => 'nullable|string|max:20',
+            'nature_id' => 'nullable|exists:natures,id',
         ]);
 
         $owner = $boutique->creator;
@@ -380,7 +382,7 @@ class SuperAdminController extends Controller
             'is_active' => $boutique->is_active,
             'user_id' => $owner->id,
             'parent_id' => $boutique->id,
-            'nature_id' => $boutique->nature_id,
+            'nature_id' => $request->input('nature_id') ?: $boutique->nature_id,
             'type_etablissement' => $boutique->type_etablissement ?? 'boutique',
             'date_expiration_licence' => $boutique->date_expiration_licence,
             'devise' => $boutique->devise,

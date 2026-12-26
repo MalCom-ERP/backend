@@ -338,6 +338,19 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
             Route::post('/marques', [\App\Http\Controllers\SuperetteController::class, 'marqueStore'])->middleware('role:admin,gestionnaire');
             Route::put('/marques/{id}', [\App\Http\Controllers\SuperetteController::class, 'marqueUpdate'])->whereNumber('id')->middleware('role:admin,gestionnaire');
             Route::delete('/marques/{id}', [\App\Http\Controllers\SuperetteController::class, 'marqueDestroy'])->whereNumber('id')->middleware('role:admin');
+
+            // Lot 2 : Catalogue scan, multi-codes-barres, conditionnements, audit & étiquettes PDF
+            Route::get('/produits/{id}', [\App\Http\Controllers\SuperetteCatalogueController::class, 'productShow'])->whereNumber('id');
+            Route::post('/produits/quick-scan', [\App\Http\Controllers\SuperetteCatalogueController::class, 'quickScanStore'])->middleware('role:admin,gestionnaire');
+            Route::post('/produits/{id}', [\App\Http\Controllers\SuperetteCatalogueController::class, 'quickUpdate'])->whereNumber('id')->middleware('role:admin,gestionnaire');
+            Route::put('/produits/{id}', [\App\Http\Controllers\SuperetteCatalogueController::class, 'quickUpdate'])->whereNumber('id')->middleware('role:admin,gestionnaire');
+            Route::get('/barcodes', [\App\Http\Controllers\SuperetteCatalogueController::class, 'barcodesIndex']);
+            Route::post('/barcodes/generate-internal', [\App\Http\Controllers\SuperetteCatalogueController::class, 'generateInternalBarcode'])->middleware('role:admin,gestionnaire');
+            Route::post('/produits/{id}/barcodes', [\App\Http\Controllers\SuperetteCatalogueController::class, 'barcodeStore'])->whereNumber('id')->middleware('role:admin,gestionnaire');
+            Route::put('/barcodes/{id}', [\App\Http\Controllers\SuperetteCatalogueController::class, 'barcodeUpdate'])->whereNumber('id')->middleware('role:admin,gestionnaire');
+            Route::delete('/barcodes/{id}', [\App\Http\Controllers\SuperetteCatalogueController::class, 'barcodeDestroy'])->whereNumber('id')->middleware('role:admin,gestionnaire');
+            Route::get('/audit-logs', [\App\Http\Controllers\SuperetteCatalogueController::class, 'auditLogsIndex']);
+            Route::post('/labels/pdf', [\App\Http\Controllers\SuperetteCatalogueController::class, 'labelsPdf']);
         });
 
     });
