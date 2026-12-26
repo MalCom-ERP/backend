@@ -321,4 +321,23 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
             Route::get('/download', [\App\Http\Controllers\BackupController::class, 'downloadSql']);
         });
 
+        // Nature Superette & Supermarché (extension non destructive)
+        Route::prefix('superette')->group(function () {
+            Route::get('/dashboard', [\App\Http\Controllers\SuperetteController::class, 'dashboard']);
+            Route::get('/settings', [\App\Http\Controllers\SuperetteController::class, 'settingsShow']);
+            Route::put('/settings', [\App\Http\Controllers\SuperetteController::class, 'settingsUpdate'])->middleware('role:admin');
+            Route::get('/catalogue', [\App\Http\Controllers\SuperetteController::class, 'catalogue']);
+            Route::get('/barcodes/resolve/{code}', [\App\Http\Controllers\SuperetteController::class, 'resolveBarcode']);
+            Route::get('/barcodes/offline-index', [\App\Http\Controllers\SuperetteController::class, 'offlineBarcodesIndex']);
+            Route::get('/rayons', [\App\Http\Controllers\SuperetteController::class, 'rayonsIndex']);
+            Route::post('/rayons', [\App\Http\Controllers\SuperetteController::class, 'rayonStore'])->middleware('role:admin,gestionnaire');
+            Route::post('/rayons/seed-defaults', [\App\Http\Controllers\SuperetteController::class, 'rayonsSeedDefaults'])->middleware('role:admin,gestionnaire');
+            Route::put('/rayons/{id}', [\App\Http\Controllers\SuperetteController::class, 'rayonUpdate'])->whereNumber('id')->middleware('role:admin,gestionnaire');
+            Route::delete('/rayons/{id}', [\App\Http\Controllers\SuperetteController::class, 'rayonDestroy'])->whereNumber('id')->middleware('role:admin');
+            Route::get('/marques', [\App\Http\Controllers\SuperetteController::class, 'marquesIndex']);
+            Route::post('/marques', [\App\Http\Controllers\SuperetteController::class, 'marqueStore'])->middleware('role:admin,gestionnaire');
+            Route::put('/marques/{id}', [\App\Http\Controllers\SuperetteController::class, 'marqueUpdate'])->whereNumber('id')->middleware('role:admin,gestionnaire');
+            Route::delete('/marques/{id}', [\App\Http\Controllers\SuperetteController::class, 'marqueDestroy'])->whereNumber('id')->middleware('role:admin');
+        });
+
     });

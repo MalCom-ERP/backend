@@ -97,6 +97,20 @@ class NatureSeeder extends Seeder
                     'unit_label' => 'Sujets / Alvéoles'
                 ]
             ],
+            [
+                'name' => 'Superette & Supermarché',
+                'slug' => 'superette',
+                'description' => 'Superettes, libre-services et supermarchés avec gestion douchette code-barres, rayons, lots FEFO, promotions et encaissement rapide',
+                'is_active' => true,
+                'config' => [
+                    'units' => ['unité', 'paquet', 'pack', 'carton', 'sac', 'bouteille', 'lot', 'kg', 'litre'],
+                    'unit_label' => 'Unités / Colis',
+                    'barcode_first' => true,
+                    'enable_rayons' => true,
+                    'enable_fefo' => true,
+                    'enable_promotions' => true,
+                ]
+            ],
         ];
 
         foreach ($natures as $nature) {

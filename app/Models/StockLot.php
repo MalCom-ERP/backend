@@ -15,16 +15,20 @@ class StockLot extends Model
         'boutique_id',
         'produit_id',
         'numero_lot',
+        'date_fabrication',
         'date_expiration',
+        'type_date',
         'quantite_initiale',
         'quantite_restante',
         'prix_achat_unitaire',
         'emplacement',
+        'rayon_id',
         'fournisseur_id',
         'statut',
     ];
 
     protected $casts = [
+        'date_fabrication' => 'date',
         'date_expiration' => 'date',
         'quantite_initiale' => 'float',
         'quantite_restante' => 'float',
@@ -39,5 +43,10 @@ class StockLot extends Model
     public function boutique()
     {
         return $this->belongsTo(Boutique::class);
+    }
+
+    public function rayon()
+    {
+        return $this->belongsTo(Rayon::class, 'rayon_id');
     }
 }

@@ -153,4 +153,19 @@ class Produit extends Model
 
         return $this->hasOne(DetailVente::class);
     }
+
+    public function barcodes()
+    {
+        return $this->hasMany(ProduitBarcode::class, 'produit_id');
+    }
+
+    public function marque()
+    {
+        return $this->belongsTo(Marque::class, 'marque_id');
+    }
+
+    public function auditLogs()
+    {
+        return $this->hasMany(ProduitAuditLog::class, 'produit_id')->orderByDesc('created_at')->orderByDesc('id');
+    }
 }

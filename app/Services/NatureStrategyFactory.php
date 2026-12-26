@@ -12,6 +12,7 @@ use App\Strategies\DepotBoissonStrategy;
 use App\Strategies\PiecesAutoStrategy;
 use App\Strategies\BoulangerieStrategy;
 use App\Strategies\AvicultureStrategy;
+use App\Strategies\SuperetteStrategy;
 use Exception;
 
 class NatureStrategyFactory
@@ -41,6 +42,8 @@ class NatureStrategyFactory
                 return new BoulangerieStrategy($nature);
             case 'aviculture':
                 return new AvicultureStrategy($nature);
+            case 'superette':
+                return new SuperetteStrategy($nature);
             default:
                 return new DefaultStrategy($nature);
         }
@@ -69,6 +72,8 @@ class NatureStrategyFactory
                 return new BoulangerieStrategy($nature);
             case 'aviculture':
                 return new AvicultureStrategy($nature);
+            case 'superette':
+                return new SuperetteStrategy($nature);
             default:
                 return new DefaultStrategy($nature);
         }

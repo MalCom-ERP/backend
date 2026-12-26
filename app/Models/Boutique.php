@@ -38,6 +38,7 @@ class Boutique extends Model
         'numero_rccm',
         'compte_bancaire',
         'facture_config',
+        'superette_config',
         'date_expiration_licence'
     ];
 
@@ -48,6 +49,7 @@ class Boutique extends Model
         'taux_tva' => 'float',
         'inventaire_permanent' => 'boolean',
         'facture_config' => 'array',
+        'superette_config' => 'array',
     ];
 
     public function getNifAttribute($value): ?string
@@ -399,6 +401,67 @@ class Boutique extends Model
     public function stocks()
     {
         return $this->hasMany(Stock::class);
+    }
+
+    public function rayons()
+    {
+        return $this->hasMany(Rayon::class);
+    }
+
+    public function marques()
+    {
+        return $this->hasMany(Marque::class);
+    }
+
+    /**
+     * Paramètres métier de la nature Superette fusionnés avec les valeurs par défaut.
+     */
+    public function getSuperetteSettings(): array
+    {
+        $defaults = [
+            'enable_rayons' => true,
+            'enable_lots_fefo' => true,
+            'enable_expiry_alerts' => true,
+            'expiry_alert_days' => [7, 15, 30, 60],
+            'enable_multi_packaging' => true,
+            'expired_sale_policy' => 'block', // block | warn_admin | allow
+            'scanner_suffix' => 'Enter',      // Enter | Tab
+            'scanner_min_length' => 3,
+            'scanner_max_interval_ms' => 75,
+            'scanner_debounce_ms' => 250,
+            'scanner_sound_enabled' => true,
+            'default_stock_alert_threshold' => 5,
+            'label_default_format' => 'standard', // petite_rayon | standard | produit | promo
+            'enable_promotions' => true,
+            'allow_promotion_cumul' => false,
+            'pos_shortcuts_enabled' => true,
+            'pos_shortcuts' => [
+                'search_product' => 'F2',
+                'search_client' => 'F3',
+                'hold_cart' => 'F4',
+                'resume_cart' => 'F5',
+                'apply_discount' => 'F6',
+                'select_payment' => 'F8',
+                'checkout' => 'F9',
+                'cancel' => 'Escape',
+            ],
+            'reception_require_lot_for_perishables' => false,
+            'caisses' => ['Caisse 1'],
+        ];
+
+        $saved = is_array($this->superette_config) ? $this->superette_config : [];
+        $merged = array_merge($defaults, $saved);
+        if (isset($saved['pos_shortcuts']) && is_array($saved['pos_shortcuts'])) {
+            $merged['pos_shortcuts'] = array_merge($defaults['pos_shortcuts'], $saved['pos_shortcuts']);
+        }
+        if (empty($merged['caisses']) || !is_array($merged['caisses'])) {
+            $merged['caisses'] = ['Caisse 1'];
+        }
+        if (empty($merged['expiry_alert_days']) || !is_array($merged['expiry_alert_days'])) {
+            $merged['expiry_alert_days'] = [7, 15, 30, 60];
+        }
+
+        return $merged;
     }
 }
 

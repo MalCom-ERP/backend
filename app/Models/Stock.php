@@ -17,6 +17,8 @@ class Stock extends Model
         'quantite_reserve' => 'float',
         'seuil_alerte' => 'float',
         'seuil_rayon' => 'float',
+        'stock_min' => 'float',
+        'stock_max' => 'float',
         'prix_vente' => 'float',
         'prix_achat' => 'float',
         'prix_demi_gros' => 'float',
@@ -50,5 +52,10 @@ class Stock extends Model
     public function boutique()
     {
         return $this->belongsTo(Boutique::class);
+    }
+
+    public function rayon()
+    {
+        return $this->belongsTo(Rayon::class, 'rayon_id');
     }
 }
