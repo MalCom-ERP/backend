@@ -249,8 +249,10 @@ class DailyReportController extends Controller
         // Générer le PDF A4 officiel
         try {
             $pdfBoutique = $this->prepareBoutiqueForPdf($boutique);
+            $docTheme = \App\Support\DocumentTheme::fromBoutique($pdfBoutique);
             $pdf = PDF::loadView('pdf.rapport_journalier', array_merge($data, [
                 'boutique' => $pdfBoutique,
+                'docTheme' => $docTheme,
                 'report' => $report,
                 'fond_de_caisse' => $fondDeCaisse,
                 'total_especes_theorique' => $soldeTheorique,
@@ -262,6 +264,7 @@ class DailyReportController extends Controller
             ->setOptions([
                 'isHtml5ParserEnabled' => true,
                 'isRemoteEnabled' => true,
+                'isPhpEnabled' => true,
                 'defaultFont' => 'sans-serif'
             ]);
 
@@ -449,8 +452,11 @@ class DailyReportController extends Controller
 
         $data = $this->loadReportData($report->boutique_id, $report->date->format('Y-m-d'));
         $boutiqueModel = $report->boutique ?: $data['boutique'];
+        $pdfBoutique = $this->prepareBoutiqueForPdf($boutiqueModel);
+        $docTheme = \App\Support\DocumentTheme::fromBoutique($pdfBoutique);
         $pdf = PDF::loadView('pdf.rapport_journalier', array_merge($data, [
-            'boutique' => $this->prepareBoutiqueForPdf($boutiqueModel),
+            'boutique' => $pdfBoutique,
+            'docTheme' => $docTheme,
             'report' => $report,
             'fond_de_caisse' => $report->fond_de_caisse ?? 0,
             'total_especes_theorique' => $report->total_especes_theorique ?? 0,
@@ -462,6 +468,7 @@ class DailyReportController extends Controller
             ->setOptions([
                 'isHtml5ParserEnabled' => true,
                 'isRemoteEnabled' => true,
+                'isPhpEnabled' => true,
                 'defaultFont' => 'sans-serif'
             ]);
 
@@ -549,14 +556,18 @@ class DailyReportController extends Controller
         $report->save();
 
         try {
+            $pdfBoutique = $this->prepareBoutiqueForPdf($boutique);
+            $docTheme = \App\Support\DocumentTheme::fromBoutique($pdfBoutique);
             $pdf = PDF::loadView('pdf.rapport_journalier', array_merge($data, [
-                'boutique' => $this->prepareBoutiqueForPdf($boutique),
+                'boutique' => $pdfBoutique,
+                'docTheme' => $docTheme,
                 'report' => $report,
             ]))
                 ->setPaper('a4', 'portrait')
                 ->setOptions([
                     'isHtml5ParserEnabled' => true,
                     'isRemoteEnabled' => true,
+                    'isPhpEnabled' => true,
                     'defaultFont' => 'sans-serif'
                 ]);
 
@@ -1190,13 +1201,16 @@ class DailyReportController extends Controller
         try {
             $data = $this->loadWeeklyReportData($boutiqueId, $startDate, $endDate);
             $boutiqueModel = $data['boutique'];
-            $data['boutique'] = $this->prepareBoutiqueForPdf($boutiqueModel);
+            $pdfBoutique = $this->prepareBoutiqueForPdf($boutiqueModel);
+            $data['boutique'] = $pdfBoutique;
+            $data['docTheme'] = \App\Support\DocumentTheme::fromBoutique($pdfBoutique);
 
             $pdf = PDF::loadView('pdf.rapport_hebdomadaire', $data)
                 ->setPaper('a4', 'portrait')
                 ->setOptions([
                     'isHtml5ParserEnabled' => true,
                     'isRemoteEnabled' => true,
+                    'isPhpEnabled' => true,
                     'defaultFont' => 'sans-serif'
                 ]);
 

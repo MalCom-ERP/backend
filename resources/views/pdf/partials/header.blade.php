@@ -1,4 +1,5 @@
 @php
+    $docTheme = $docTheme ?? \App\Support\DocumentTheme::fromBoutique($boutique ?? null);
     $m = $docTheme['modele'] ?? 'default';
     $p = $docTheme['primary'] ?? '#0f172a';
     $s = $docTheme['secondary'] ?? '#4f46e5';

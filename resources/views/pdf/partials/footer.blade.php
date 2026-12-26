@@ -1,4 +1,5 @@
 @php
+    $docTheme = $docTheme ?? \App\Support\DocumentTheme::fromBoutique($boutique ?? null);
     $fiscalLine = trim((string) ($docTheme['fiscal_line'] ?? ''));
     $extraNote = trim((string) ($extraNote ?? ''));
     $boutiqueNom = trim((string) ($docTheme['nom'] ?? ($boutique->nom ?? 'MalCom')));
