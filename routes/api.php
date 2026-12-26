@@ -361,6 +361,20 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
             Route::put('/promotions/{id}', [\App\Http\Controllers\SuperettePromotionController::class, 'update'])->whereNumber('id')->middleware('role:admin,gestionnaire');
             Route::post('/promotions/{id}/toggle', [\App\Http\Controllers\SuperettePromotionController::class, 'toggle'])->whereNumber('id')->middleware('role:admin,gestionnaire');
             Route::delete('/promotions/{id}', [\App\Http\Controllers\SuperettePromotionController::class, 'destroy'])->whereNumber('id')->middleware('role:admin');
+
+            // Lot 4 : Réceptions scan, inventaire aveugle scan, lots FEFO, pertes & rapports analytiques
+            Route::get('/receptions/pending', [\App\Http\Controllers\SuperetteOperationsController::class, 'receptionsPending']);
+            Route::post('/receptions/{id}/scan-validate', [\App\Http\Controllers\SuperetteOperationsController::class, 'receptionValidateScan'])->whereNumber('id')->middleware('role:admin,gestionnaire');
+            Route::get('/inventaires', [\App\Http\Controllers\SuperetteOperationsController::class, 'inventairesIndex']);
+            Route::post('/inventaires', [\App\Http\Controllers\SuperetteOperationsController::class, 'inventaireStore'])->middleware('role:admin,gestionnaire');
+            Route::post('/inventaires/{id}/scan-save', [\App\Http\Controllers\SuperetteOperationsController::class, 'inventaireScanSave'])->whereNumber('id')->middleware('role:admin,gestionnaire');
+            Route::post('/inventaires/{id}/valider', [\App\Http\Controllers\SuperetteOperationsController::class, 'inventaireValidate'])->whereNumber('id')->middleware('role:admin');
+            Route::get('/lots-peremption', [\App\Http\Controllers\SuperetteOperationsController::class, 'lotsExpiryDashboard']);
+            Route::post('/lots', [\App\Http\Controllers\SuperetteOperationsController::class, 'lotStore'])->middleware('role:admin,gestionnaire');
+            Route::post('/stocks/mouvement-interne', [\App\Http\Controllers\SuperetteOperationsController::class, 'internalStockMove'])->middleware('role:admin,gestionnaire');
+            Route::get('/pertes', [\App\Http\Controllers\SuperetteOperationsController::class, 'pertesIndex']);
+            Route::post('/pertes', [\App\Http\Controllers\SuperetteOperationsController::class, 'perteStore'])->middleware('role:admin,gestionnaire');
+            Route::get('/reports/analytics', [\App\Http\Controllers\SuperetteOperationsController::class, 'analyticsReport']);
         });
 
     });

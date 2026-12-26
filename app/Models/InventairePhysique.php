@@ -15,18 +15,26 @@ class InventairePhysique extends Model
         'boutique_id',
         'reference',
         'zone',
+        'rayon_id',
         'statut',
         'cree_par_user_id',
         'valide_par_user_id',
         'valide_at',
         'valeur_ecart_total',
         'note',
+        'codes_inconnus_json',
     ];
 
     protected $casts = [
         'valide_at' => 'datetime',
         'valeur_ecart_total' => 'float',
+        'codes_inconnus_json' => 'array',
     ];
+
+    public function rayon()
+    {
+        return $this->belongsTo(Rayon::class, 'rayon_id');
+    }
 
     public function lignes()
     {
