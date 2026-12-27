@@ -6,7 +6,7 @@
     @php
         $dtMargin = $docTheme ?? \App\Support\DocumentTheme::fromBoutique($boutique ?? null);
     @endphp
-    {{ ($dtMargin['modele'] ?? 'default') === 'dima_distribution' ? '7mm 9mm 15mm 9mm' : '12mm 14mm 26mm 14mm' }}
+    {{ ($dtMargin['modele'] ?? 'default') === 'dima_distribution' ? '5.5mm 8.5mm 13.5mm 8.5mm' : '12mm 14mm 26mm 14mm' }}
 @endsection
 
 @section('styles')
@@ -16,7 +16,7 @@
     @if(($dtStyle['modele'] ?? 'default') === 'dima_distribution')
         <style>
             .doc-footer-fixed {
-                bottom: -10.5mm;
+                bottom: -9.5mm;
                 font-size: 6pt;
                 line-height: 1.2;
                 padding-top: 2px;

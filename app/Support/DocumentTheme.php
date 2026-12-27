@@ -96,7 +96,7 @@ class DocumentTheme
             'name' => 'Distribution & Négoce',
             'short_name' => 'Distribution',
             'badge' => 'Format Distribution 6 col.',
-            'description' => 'Mise en page distribution haute densité (jusqu\'à 45 articles par facture sur 1 page, suite sur facture liée) : slogan visible, client centré, 6 colonnes (N°, Réf., Désignation, Qté, P.U., Montant) et triple visa (POUR ACQUIT / LE RÉCEPTIONNEUR / LE FOURNISSEUR).',
+            'description' => 'Mise en page distribution haute densité (jusqu\'à 58 articles par facture sur 1 page, suite sur facture liée) : slogan visible, client centré, 6 colonnes (N°, Réf., Désignation, Qté, P.U., Montant) et triple visa (POUR ACQUIT / LE RÉCEPTIONNEUR / LE FOURNISSEUR).',
             'primary' => '#111827',
             'secondary' => '#1e40af',
             'accent_bg' => '#f8fafc',

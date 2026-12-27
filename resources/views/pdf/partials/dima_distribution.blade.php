@@ -41,9 +41,9 @@
 
     $isA5 = strtoupper((string) ($paperSize ?? 'A4')) === 'A5';
 
-    // Pagination métier stricte : maximum 45 articles par facture sur 1 seule page.
-    // Au-delà de 45, l'article #46 démarre sur une nouvelle facture liée à la même vente.
-    $maxPerSheet = 45;
+    // Pagination métier stricte : maximum 58 articles par facture sur 1 seule page A4 plein cadre.
+    // Au-delà de 58, l'article #59 démarre sur une nouvelle facture liée à la même vente.
+    $maxPerSheet = 58;
     $itemChunks = count($items) > 0 ? array_chunk($items, $maxPerSheet) : [[]];
     $totalSheets = count($itemChunks);
 @endphp
@@ -61,9 +61,9 @@
             $sheetTotal += (float) ($si['total'] ?? 0);
         }
 
-        // Calibration de densité par feuille pour garantir 45 lignes sur 1 seule page A4
-        $isUltraDense = ($sheetCount >= 31);
-        $isMediumDense = (!$isUltraDense && $sheetCount >= 16);
+        // Calibration de densité par feuille pour remplir proprement 1 page A4 (jusqu'à 58 articles)
+        $isUltraDense = ($sheetCount >= 36);
+        $isMediumDense = (!$isUltraDense && $sheetCount >= 18);
 
         if ($isUltraDense) {
             $headerMarginBottom = '4px';
@@ -78,11 +78,11 @@
             $clientInfoFs = round(max(6.4, min(7.5, $clientFont * 0.9)), 1);
             $barPad = '2px 7px';
             $barFs = 7.2;
-            $rowPad = '1.2px 3.5px';
-            $rowFs = round(min($tblFont, 6.3), 1);
-            $rowLh = 1.08;
-            $headPad = '2.5px 3.5px';
-            $headFs = 6.2;
+            $rowPad = '0.95px 3.5px';
+            $rowFs = round(min($tblFont, 6.2), 1);
+            $rowLh = 1.06;
+            $headPad = '2px 3.5px';
+            $headFs = 6.1;
             $totWidth = '34%';
             $wordsWidth = '66%';
             $totPad = '2px 6px';
@@ -106,11 +106,11 @@
             $clientInfoFs = round(max(6.8, min(8.0, $clientFont * 0.95)), 1);
             $barPad = '2.8px 8px';
             $barFs = 7.6;
-            $rowPad = '2px 4px';
-            $rowFs = round(min($tblFont, 7.0), 1);
-            $rowLh = 1.16;
+            $rowPad = '2.2px 4px';
+            $rowFs = round(min($tblFont, 7.1), 1);
+            $rowLh = 1.18;
             $headPad = '3.5px 4px';
-            $headFs = round(max(6.0, min($tblFont, 7.0) - 0.3), 1);
+            $headFs = round(max(6.0, min($tblFont, 7.1) - 0.3), 1);
             $totWidth = '35%';
             $wordsWidth = '65%';
             $totPad = '3px 7px';
@@ -384,7 +384,7 @@
                                     <strong>Arrêté cette facture à la somme de :</strong> {{ \App\Support\DocumentTheme::montantEnLettres($sheetTotal, $devise) }}
                                 </div>
                                 <div style="font-size: 6.2pt; font-weight: 700; color: {{ $s }}; margin-top: 2px;">
-                                    Suite des articles sur la facture {{ $sheetNum + 1 }}/{{ $totalSheets }} (même vente) →
+                                    Suite des articles sur la facture {{ $sheetNum + 1 }}/{{ $totalSheets }} (même vente)
                                 </div>
                             @elseif($totalSheets > 1 && $isLastSheet)
                                 <div style="font-size: {{ round(max(6.2, $totEffFs - 0.5), 1) }}pt; font-weight: {{ $totWeight }}; color: #334155; font-style: italic; line-height: 1.25;">
