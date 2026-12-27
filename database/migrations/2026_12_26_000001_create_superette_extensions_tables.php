@@ -252,17 +252,31 @@ return new class extends Migration
 
         if (Schema::hasTable('inventaires_physiques')) {
             Schema::table('inventaires_physiques', function (Blueprint $table) {
-                foreach (['rayon_id', 'codes_inconnus_json'] as $col) {
-                    if (Schema::hasColumn('inventaires_physiques', $col)) {
-                        $table->dropColumn($col);
+                if (Schema::hasColumn('inventaires_physiques', 'rayon_id')) {
+                    try {
+                        $table->dropIndex(['rayon_id']);
+                    } catch (\Throwable $e) {
+                        // Index déjà absent
                     }
+                    $table->dropColumn('rayon_id');
+                }
+                if (Schema::hasColumn('inventaires_physiques', 'codes_inconnus_json')) {
+                    $table->dropColumn('codes_inconnus_json');
                 }
             });
         }
 
         if (Schema::hasTable('stock_lots')) {
             Schema::table('stock_lots', function (Blueprint $table) {
-                foreach (['date_fabrication', 'type_date', 'rayon_id'] as $col) {
+                if (Schema::hasColumn('stock_lots', 'rayon_id')) {
+                    try {
+                        $table->dropIndex(['rayon_id']);
+                    } catch (\Throwable $e) {
+                        // Index déjà absent
+                    }
+                    $table->dropColumn('rayon_id');
+                }
+                foreach (['date_fabrication', 'type_date'] as $col) {
                     if (Schema::hasColumn('stock_lots', $col)) {
                         $table->dropColumn($col);
                     }
@@ -272,7 +286,15 @@ return new class extends Migration
 
         if (Schema::hasTable('stocks')) {
             Schema::table('stocks', function (Blueprint $table) {
-                foreach (['rayon_id', 'stock_min', 'stock_max', 'emplacement_secondaire'] as $col) {
+                if (Schema::hasColumn('stocks', 'rayon_id')) {
+                    try {
+                        $table->dropIndex(['rayon_id']);
+                    } catch (\Throwable $e) {
+                        // Index déjà absent
+                    }
+                    $table->dropColumn('rayon_id');
+                }
+                foreach (['stock_min', 'stock_max', 'emplacement_secondaire'] as $col) {
                     if (Schema::hasColumn('stocks', $col)) {
                         $table->dropColumn($col);
                     }
@@ -282,10 +304,18 @@ return new class extends Migration
 
         if (Schema::hasTable('produits')) {
             Schema::table('produits', function (Blueprint $table) {
-                foreach (['code_barre', 'marque_id', 'tva_taux'] as $col) {
-                    if (Schema::hasColumn('produits', $col)) {
-                        $table->dropColumn($col);
+                foreach (['code_barre', 'marque_id'] as $indexedCol) {
+                    if (Schema::hasColumn('produits', $indexedCol)) {
+                        try {
+                            $table->dropIndex([$indexedCol]);
+                        } catch (\Throwable $e) {
+                            // Index déjà absent
+                        }
+                        $table->dropColumn($indexedCol);
                     }
+                }
+                if (Schema::hasColumn('produits', 'tva_taux')) {
+                    $table->dropColumn('tva_taux');
                 }
             });
         }
