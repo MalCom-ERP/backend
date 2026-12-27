@@ -839,6 +839,9 @@ class VenteController extends Controller
 
         if ($search !== '') {
             $cleanId = ltrim($search, '#0');
+            if (preg_match('/^(?:FAC|PRO|CRD|BL)[-\s]*(?:\d{4}[-\s]*)?0*(\d+)$/i', $search, $matches)) {
+                $cleanId = $matches[1];
+            }
             $query->where(function ($q) use ($search, $cleanId) {
                 $q->where('id', 'like', "%{$search}%")
                     ->orWhereHas('client', fn ($c) => $c->where('nom', 'like', "%{$search}%")->orWhere('telephone', 'like', "%{$search}%"))
@@ -1055,6 +1058,9 @@ class VenteController extends Controller
 
         if ($search !== '') {
             $cleanId = ltrim($search, '#0');
+            if (preg_match('/^(?:FAC|PRO|CRD|BL)[-\s]*(?:\d{4}[-\s]*)?0*(\d+)$/i', $search, $matches)) {
+                $cleanId = $matches[1];
+            }
             $query->where(function ($q) use ($search, $cleanId) {
                 $q->where('id', 'like', "%{$search}%")
                     ->orWhereHas('client', fn ($c) => $c->where('nom', 'like', "%{$search}%")->orWhere('telephone', 'like', "%{$search}%"))
