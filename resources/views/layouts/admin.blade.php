@@ -291,6 +291,7 @@
         }
         html.n8n-dark .text-slate-900,
         html.n8n-dark .text-slate-800 { color: #f1f5f9 !important; }
+        html.n8n-dark .text-slate-700 { color: #cbd5e1 !important; }
         html.n8n-dark .text-slate-600,
         html.n8n-dark .text-slate-500 { color: #94a3b8 !important; }
         html.n8n-dark .border-slate-200,
@@ -303,16 +304,125 @@
             border-color: #32394d;
             color: #f1f5f9;
         }
+        html.n8n-dark .field::placeholder { color: #64748b; }
         html.n8n-dark .btn-ghost {
             background: #1f2330;
             border-color: #333a4e;
             color: #e2e8f0;
         }
+        html.n8n-dark .btn-ghost:hover {
+            background: #292f42;
+            border-color: #475569;
+            color: #f8fafc;
+        }
         html.n8n-dark .rtable thead th { background: #222633; border-color: var(--n8n-border); color: #94a3b8; }
         html.n8n-dark .rtable tbody td, html.n8n-dark .rtable tbody th { border-color: var(--n8n-border); color: #e2e8f0; }
         html.n8n-dark .rtable tbody tr:hover > * { background: rgba(255, 109, 90, 0.05); }
-        html.n8n-dark dialog.modal { background: #1b1e28; color: #f1f5f9; border: 1px solid #2e3446; }
-        html.n8n-dark .modal-head, html.n8n-dark .modal-foot { background: #151821; border-color: #2e3446; }
+
+        /* Badges adaptés au mode sombre */
+        html.n8n-dark .tone-indigo { background: rgba(99, 102, 241, 0.22); color: #a5b4fc; }
+        html.n8n-dark .tone-emerald { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
+        html.n8n-dark .tone-amber { background: rgba(245, 158, 11, 0.2); color: #fcd34d; }
+        html.n8n-dark .tone-rose { background: rgba(244, 63, 94, 0.2); color: #fda4af; }
+        html.n8n-dark .tone-violet { background: rgba(139, 92, 246, 0.22); color: #c4b5fd; }
+        html.n8n-dark .tone-slate { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; }
+
+        /* Dialogues / Modales en mode sombre */
+        html.n8n-dark dialog.modal {
+            background: #1b1e28;
+            color: #f1f5f9;
+            border: 1px solid #2e3446;
+            box-shadow: 0 28px 70px -12px rgba(0, 0, 0, 0.82);
+        }
+        html.n8n-dark dialog.modal::backdrop {
+            background: rgba(7, 9, 14, 0.78);
+            backdrop-filter: blur(6px);
+        }
+        html.n8n-dark .modal-head,
+        html.n8n-dark .modal-foot {
+            background: #151821;
+            border-color: #2e3446;
+        }
+        html.n8n-dark dialog.modal .bg-white {
+            background: #222633 !important;
+            border-color: var(--n8n-border) !important;
+        }
+        html.n8n-dark dialog.modal .bg-slate-50,
+        html.n8n-dark dialog.modal .bg-slate-50\/80,
+        html.n8n-dark dialog.modal .bg-slate-50\/70,
+        html.n8n-dark dialog.modal .bg-slate-50\/50 {
+            background: #151821 !important;
+            border-color: var(--n8n-border) !important;
+        }
+        html.n8n-dark dialog.modal .bg-slate-100 {
+            background: #2a3040 !important;
+            color: #e2e8f0 !important;
+            border-color: var(--n8n-border) !important;
+        }
+        html.n8n-dark dialog.modal .hover\:bg-slate-50:hover {
+            background: rgba(255, 109, 90, 0.08) !important;
+        }
+        html.n8n-dark dialog.modal .hover\:bg-slate-200:hover {
+            background: #333a4e !important;
+        }
+        html.n8n-dark dialog.modal .border-slate-300 {
+            border-color: #3a4259 !important;
+        }
+        html.n8n-dark dialog.modal kbd {
+            background: #222633 !important;
+            border-color: #3a4259 !important;
+            color: #cbd5e1 !important;
+        }
+        html.n8n-dark dialog.modal input[type="file"]::file-selector-button {
+            background: #2a3040;
+            color: #e2e8f0;
+        }
+        html.n8n-dark dialog.modal .text-brand-700,
+        html.n8n-dark dialog.modal .text-brand-600 {
+            color: #ff8e7e !important;
+        }
+        html.n8n-dark dialog.modal .border-brand-600 {
+            border-color: #ff6d5a !important;
+        }
+        html.n8n-dark dialog.modal .bg-emerald-50,
+        html.n8n-dark [role="status"].bg-emerald-50 {
+            background: rgba(16, 185, 129, 0.14) !important;
+            border-color: rgba(16, 185, 129, 0.35) !important;
+            color: #a7f3d0 !important;
+        }
+        html.n8n-dark dialog.modal .bg-rose-50,
+        html.n8n-dark dialog.modal .bg-rose-50\/40,
+        html.n8n-dark dialog.modal .bg-rose-50\/60,
+        html.n8n-dark [role="alert"].bg-rose-50 {
+            background: rgba(244, 63, 94, 0.14) !important;
+            border-color: rgba(244, 63, 94, 0.35) !important;
+            color: #fecdd3 !important;
+        }
+        html.n8n-dark dialog.modal .bg-amber-50 {
+            background: rgba(245, 158, 11, 0.14) !important;
+            border-color: rgba(245, 158, 11, 0.35) !important;
+            color: #fde68a !important;
+        }
+        html.n8n-dark dialog.modal .bg-indigo-50 {
+            background: rgba(99, 102, 241, 0.16) !important;
+            border-color: rgba(99, 102, 241, 0.4) !important;
+            color: #c7d2fe !important;
+        }
+        html.n8n-dark dialog.modal label:has(:checked).has-\[\:checked\]\:bg-emerald-50 {
+            background: rgba(16, 185, 129, 0.16) !important;
+            border-color: rgba(16, 185, 129, 0.55) !important;
+        }
+        html.n8n-dark dialog.modal label:has(:checked).has-\[\:checked\]\:bg-amber-50 {
+            background: rgba(245, 158, 11, 0.16) !important;
+            border-color: rgba(245, 158, 11, 0.55) !important;
+        }
+        html.n8n-dark dialog.modal label:has(:checked).has-\[\:checked\]\:bg-indigo-50 {
+            background: rgba(99, 102, 241, 0.18) !important;
+            border-color: rgba(99, 102, 241, 0.55) !important;
+        }
+        html.n8n-dark dialog.modal .text-emerald-900 { color: #a7f3d0 !important; }
+        html.n8n-dark dialog.modal .text-rose-900,
+        html.n8n-dark dialog.modal .text-rose-800 { color: #fecdd3 !important; }
 
         .btn-primary {
             background: linear-gradient(135deg, #ff6d5a 0%, #ea4b71 100%);
@@ -525,7 +635,7 @@
     <dialog id="quick-supervise-dialog" class="modal modal-lg" aria-labelledby="qs-title" closedby="any">
         <div class="modal-head">
             <div class="flex items-center gap-3 min-w-0">
-                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-indigo-300">
+                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-indigo-300 border border-indigo-500/25">
                     <i class="bi bi-shield-check text-lg"></i>
                 </span>
                 <div>
