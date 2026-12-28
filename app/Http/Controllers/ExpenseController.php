@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Expense;
+use App\Services\BoutiqueCacheService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -81,6 +82,8 @@ class ExpenseController extends Controller
             // Continuer même si la compta n'est pas initialisée
         }
 
+        BoutiqueCacheService::bump((int) $boutiqueId, ['dashboard', 'expenses']);
+
         return response()->json($expense, 201);
     }
 
@@ -124,6 +127,8 @@ class ExpenseController extends Controller
             $comptaService->enregistrerDepense($expense);
         } catch (\Exception $e) {}
 
+        BoutiqueCacheService::bump((int) $expense->boutique_id, ['dashboard', 'expenses']);
+
         return response()->json($expense);
     }
 
@@ -136,7 +141,9 @@ class ExpenseController extends Controller
             app(\App\Services\ComptaService::class)->enregistrerAnnulationDepense($expense);
         } catch (\Exception $e) {}
         
+        $boutiqueId = (int) $expense->boutique_id;
         $expense->delete();
+        BoutiqueCacheService::bump($boutiqueId, ['dashboard', 'expenses']);
         return response()->json(['message' => 'Dépense supprimée avec succès']);
     }
 

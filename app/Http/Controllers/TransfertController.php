@@ -724,80 +724,96 @@ class TransfertController extends Controller
             'stock_valuation',
             30,
             function () use ($boutiqueId) {
-                $stocks = Stock::with(['produit.categorie'])
-                    ->where('boutique_id', $boutiqueId)
+                $hasReservee = \Illuminate\Support\Facades\Schema::hasColumn('stocks', 'quantite_reservee');
+                $resCol = $hasReservee ? 'COALESCE(stocks.quantite_reservee, 0)' : '0';
+                $dispoExpr = "CASE WHEN (COALESCE(stocks.quantite, 0) - {$resCol}) > 0 THEN (COALESCE(stocks.quantite, 0) - {$resCol}) ELSE 0 END";
+
+                // 1. Agrégat global en SQL pur (O(N) côté DB, 1 ligne en PHP)
+                $agg = DB::table('stocks')
+                    ->join('produits', 'produits.id', '=', 'stocks.produit_id')
+                    ->whereNull('produits.deleted_at')
+                    ->where('stocks.boutique_id', $boutiqueId)
+                    ->selectRaw("
+                        COUNT(*) as total_articles_distincts,
+                        COALESCE(SUM(stocks.quantite), 0) as total_quantite_physique,
+                        COALESCE(SUM({$resCol}), 0) as total_quantite_reservee,
+                        COALESCE(SUM(stocks.quantite * COALESCE(stocks.prix_achat, 0)), 0) as total_valeur_achat,
+                        COALESCE(SUM(stocks.quantite * COALESCE(stocks.prix_vente, 0)), 0) as total_valeur_vente,
+                        SUM(CASE WHEN ({$dispoExpr}) <= 0 THEN 1 ELSE 0 END) as articles_en_rupture,
+                        SUM(CASE WHEN ({$dispoExpr}) > 0 AND ({$dispoExpr}) <= COALESCE(stocks.seuil_alerte, 5) THEN 1 ELSE 0 END) as articles_stock_faible
+                    ")
+                    ->first();
+
+                $totalArticlesDistincts = (int) ($agg->total_articles_distincts ?? 0);
+                $totalQuantitePhysique = round((float) ($agg->total_quantite_physique ?? 0), 3);
+                $totalQuantiteReservee = round((float) ($agg->total_quantite_reservee ?? 0), 3);
+                $totalValeurAchat = (float) ($agg->total_valeur_achat ?? 0);
+                $totalValeurVente = (float) ($agg->total_valeur_vente ?? 0);
+                $articlesEnRupture = (int) ($agg->articles_en_rupture ?? 0);
+                $articlesStockFaible = (int) ($agg->articles_stock_faible ?? 0);
+
+                // 2. Ventilation par catégorie en SQL GROUP BY
+                $categoriesRows = DB::table('stocks')
+                    ->join('produits', 'produits.id', '=', 'stocks.produit_id')
+                    ->leftJoin('categories', 'categories.id', '=', 'produits.categorie_id')
+                    ->whereNull('produits.deleted_at')
+                    ->where('stocks.boutique_id', $boutiqueId)
+                    ->selectRaw("
+                        COALESCE(categories.nom, 'Non catégorisé') as nom,
+                        COUNT(*) as articles_count,
+                        COALESCE(SUM(stocks.quantite), 0) as quantite_totale,
+                        COALESCE(SUM(stocks.quantite * COALESCE(stocks.prix_achat, 0)), 0) as valeur_achat,
+                        COALESCE(SUM(stocks.quantite * COALESCE(stocks.prix_vente, 0)), 0) as valeur_vente
+                    ")
+                    ->groupBy('categories.id', 'categories.nom')
+                    ->orderByDesc('valeur_vente')
                     ->get();
 
-                $totalArticlesDistincts = $stocks->count();
-                $totalQuantitePhysique = 0.0;
-                $totalQuantiteReservee = 0.0;
-                $totalValeurAchat = 0.0;
-                $totalValeurVente = 0.0;
-                $articlesEnRupture = 0;
-                $articlesStockFaible = 0;
+                $categories = $categoriesRows->map(fn ($r) => [
+                    'nom' => $r->nom,
+                    'articles_count' => (int) $r->articles_count,
+                    'quantite_totale' => round((float) $r->quantite_totale, 3),
+                    'valeur_achat' => round((float) $r->valeur_achat, 2),
+                    'valeur_vente' => round((float) $r->valeur_vente, 2),
+                ])->values()->all();
 
-                $categoriesBreakdown = [];
-                $alertesProduits = [];
+                // 3. Top 50 alertes rupture / stock faible
+                $alertRows = DB::table('stocks')
+                    ->join('produits', 'produits.id', '=', 'stocks.produit_id')
+                    ->leftJoin('categories', 'categories.id', '=', 'produits.categorie_id')
+                    ->whereNull('produits.deleted_at')
+                    ->where('stocks.boutique_id', $boutiqueId)
+                    ->whereRaw("({$dispoExpr}) <= COALESCE(stocks.seuil_alerte, 5)")
+                    ->selectRaw("
+                        stocks.produit_id as id,
+                        produits.nom,
+                        produits.reference,
+                        COALESCE(categories.nom, 'Non catégorisé') as categorie,
+                        stocks.quantite,
+                        {$resCol} as quantite_reservee,
+                        {$dispoExpr} as quantite_disponible,
+                        COALESCE(stocks.seuil_alerte, 5) as seuil_alerte,
+                        stocks.emplacement
+                    ")
+                    ->orderByRaw("({$dispoExpr}) ASC")
+                    ->limit(50)
+                    ->get();
 
-                foreach ($stocks as $s) {
-                    $qte = round((float) $s->quantite, 3);
-                    $reservee = round((float) ($s->quantite_reservee ?? 0), 3);
-                    $dispo = max(0, round($qte - $reservee, 3));
-                    $seuil = round((float) ($s->seuil_alerte ?? 5), 3);
-                    $prixAchat = (float) ($s->prix_achat ?: 0);
-                    $prixVente = (float) ($s->prix_vente ?: 0);
-
-                    $totalQuantitePhysique = round($totalQuantitePhysique + $qte, 3);
-                    $totalQuantiteReservee = round($totalQuantiteReservee + $reservee, 3);
-                    $totalValeurAchat += ($qte * $prixAchat);
-                    $totalValeurVente += ($qte * $prixVente);
-
-                    $catNom = $s->produit?->categorie?->nom ?: 'Non catégorisé';
-
-                    if ($dispo <= 0) {
-                        $articlesEnRupture++;
-                        $alertesProduits[] = [
-                            'id' => $s->produit_id,
-                            'nom' => $s->produit?->nom ?? ('Produit #' . $s->produit_id),
-                            'reference' => $s->produit?->reference,
-                            'categorie' => $catNom,
-                            'quantite' => $qte,
-                            'quantite_disponible' => $dispo,
-                            'quantite_reservee' => $reservee,
-                            'seuil_alerte' => $seuil,
-                            'emplacement' => $s->emplacement,
-                            'statut' => 'rupture',
-                        ];
-                    } elseif ($dispo <= $seuil) {
-                        $articlesStockFaible++;
-                        $alertesProduits[] = [
-                            'id' => $s->produit_id,
-                            'nom' => $s->produit?->nom ?? ('Produit #' . $s->produit_id),
-                            'reference' => $s->produit?->reference,
-                            'categorie' => $catNom,
-                            'quantite' => $qte,
-                            'quantite_disponible' => $dispo,
-                            'quantite_reservee' => $reservee,
-                            'seuil_alerte' => $seuil,
-                            'emplacement' => $s->emplacement,
-                            'statut' => 'faible',
-                        ];
-                    }
-
-                    if (!isset($categoriesBreakdown[$catNom])) {
-                        $categoriesBreakdown[$catNom] = [
-                            'nom' => $catNom,
-                            'articles_count' => 0,
-                            'quantite_totale' => 0.0,
-                            'valeur_achat' => 0.0,
-                            'valeur_vente' => 0.0,
-                        ];
-                    }
-                    $categoriesBreakdown[$catNom]['articles_count']++;
-                    $categoriesBreakdown[$catNom]['quantite_totale'] = round($categoriesBreakdown[$catNom]['quantite_totale'] + $qte, 3);
-                    $categoriesBreakdown[$catNom]['valeur_achat'] += ($qte * $prixAchat);
-                    $categoriesBreakdown[$catNom]['valeur_vente'] += ($qte * $prixVente);
-                }
+                $alertesProduits = $alertRows->map(function ($a) {
+                    $dispo = round((float) $a->quantite_disponible, 3);
+                    return [
+                        'id' => (int) $a->id,
+                        'nom' => $a->nom ?? ('Produit #' . $a->id),
+                        'reference' => $a->reference,
+                        'categorie' => $a->categorie,
+                        'quantite' => round((float) $a->quantite, 3),
+                        'quantite_disponible' => $dispo,
+                        'quantite_reservee' => round((float) $a->quantite_reservee, 3),
+                        'seuil_alerte' => round((float) $a->seuil_alerte, 3),
+                        'emplacement' => $a->emplacement,
+                        'statut' => $dispo <= 0 ? 'rupture' : 'faible',
+                    ];
+                })->values()->all();
 
                 $margeBruteTotale = $totalValeurVente - $totalValeurAchat;
                 $tauxMargeMoyen = $totalValeurAchat > 0 ? round(($margeBruteTotale / $totalValeurAchat) * 100, 1) : 0;
@@ -814,7 +830,7 @@ class TransfertController extends Controller
                     'articles_en_rupture' => $articlesEnRupture,
                     'articles_stock_faible' => $articlesStockFaible,
                     'alertes_produits' => $alertesProduits,
-                    'categories' => array_values($categoriesBreakdown),
+                    'categories' => $categories,
                 ];
             }
         );

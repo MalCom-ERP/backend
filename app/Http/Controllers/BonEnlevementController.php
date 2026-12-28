@@ -9,6 +9,7 @@ use App\Models\Inventaire;
 use App\Models\Produit;
 use App\Models\Stock;
 use App\Models\Vente;
+use App\Services\BoutiqueCacheService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -252,6 +253,11 @@ class BonEnlevementController extends Controller
 
             DB::commit();
 
+            BoutiqueCacheService::bump((int) $boutiqueId, ['produits', 'dashboard']);
+            if ($entrepotId !== (int) $boutiqueId) {
+                BoutiqueCacheService::bump($entrepotId, ['produits', 'dashboard']);
+            }
+
             return response()->json([
                 'message' => "Bon d'enlèvement {$bon->reference} émis avec succès.",
                 'bon' => $bon->load(self::RELATIONS),
@@ -377,6 +383,11 @@ class BonEnlevementController extends Controller
 
             DB::commit();
 
+            BoutiqueCacheService::bump((int) $bon->entrepot_id, ['produits', 'dashboard']);
+            if ($bon->boutique_emettrice_id && (int) $bon->boutique_emettrice_id !== (int) $bon->entrepot_id) {
+                BoutiqueCacheService::bump((int) $bon->boutique_emettrice_id, ['produits', 'dashboard']);
+            }
+
             return response()->json([
                 'message' => $toutLivre
                     ? "Enlèvement complet validé pour le bon {$bon->reference}."
@@ -449,6 +460,11 @@ class BonEnlevementController extends Controller
             $bon->save();
 
             DB::commit();
+
+            BoutiqueCacheService::bump((int) $bon->entrepot_id, ['produits', 'dashboard']);
+            if ($bon->boutique_emettrice_id && (int) $bon->boutique_emettrice_id !== (int) $bon->entrepot_id) {
+                BoutiqueCacheService::bump((int) $bon->boutique_emettrice_id, ['produits', 'dashboard']);
+            }
 
             return response()->json([
                 'message' => "Bon d'enlèvement {$bon->reference} annulé avec succès.",

@@ -65,6 +65,7 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
         Route::get('produits/trashed', [ProduitController::class, 'trashed']);
         Route::post('produits/{id}/restore', [ProduitController::class, 'restore'])->middleware('role:admin');
         Route::get('produits/editProd/{produit}', [ProduitController::class, 'editProd']);
+        Route::get('produits/search', [ProduitController::class, 'search']);
         Route::get('produits/stock-inter-filiales/recherche', [ProduitController::class, 'searchStockInterFiliales']);
         Route::get('produits/{id}/disponibilites-filiales', [ProduitController::class, 'disponibilitesFiliales']);
         Route::post('produits/{produit}', [ProduitController::class, 'update'])->middleware('role:admin');
