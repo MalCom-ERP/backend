@@ -402,6 +402,9 @@ class FactureController extends Controller
             'pos_allow_change_sale_type' => array_key_exists('pos_allow_change_sale_type', $cfg) ? (bool) $cfg['pos_allow_change_sale_type'] : true,
             'pos_allow_change_payment_mode' => array_key_exists('pos_allow_change_payment_mode', $cfg) ? (bool) $cfg['pos_allow_change_payment_mode'] : true,
             'pos_allow_credit_sale' => array_key_exists('pos_allow_credit_sale', $cfg) ? (bool) $cfg['pos_allow_credit_sale'] : true,
+            'pos_entry_mode' => in_array(($cfg['pos_entry_mode'] ?? 'classic'), ['classic', 'excel'], true) ? $cfg['pos_entry_mode'] : 'classic',
+            'pos_keyboard_priority' => array_key_exists('pos_keyboard_priority', $cfg) ? (bool) $cfg['pos_keyboard_priority'] : true,
+            'pos_auto_print_after_sale' => array_key_exists('pos_auto_print_after_sale', $cfg) ? (bool) $cfg['pos_auto_print_after_sale'] : true,
         ], 200);
     }
 
@@ -428,6 +431,9 @@ class FactureController extends Controller
             'pos_allow_change_sale_type' => 'required|boolean',
             'pos_allow_change_payment_mode' => 'required|boolean',
             'pos_allow_credit_sale' => 'required|boolean',
+            'pos_entry_mode' => 'sometimes|string|in:classic,excel',
+            'pos_keyboard_priority' => 'sometimes|boolean',
+            'pos_auto_print_after_sale' => 'sometimes|boolean',
         ]);
 
         // Si le crédit est désactivé, le type par défaut revient automatiquement à comptant
@@ -444,7 +450,14 @@ class FactureController extends Controller
 
         return response()->json([
             'message' => 'Priorités de vente enregistrées avec succès !',
-            ...$validated,
+            'pos_default_payment_mode' => $cfg['pos_default_payment_mode'] ?? 'especes',
+            'pos_default_sale_type' => $cfg['pos_default_sale_type'] ?? 'contant',
+            'pos_allow_change_sale_type' => (bool) ($cfg['pos_allow_change_sale_type'] ?? true),
+            'pos_allow_change_payment_mode' => (bool) ($cfg['pos_allow_change_payment_mode'] ?? true),
+            'pos_allow_credit_sale' => (bool) ($cfg['pos_allow_credit_sale'] ?? true),
+            'pos_entry_mode' => in_array(($cfg['pos_entry_mode'] ?? 'classic'), ['classic', 'excel'], true) ? $cfg['pos_entry_mode'] : 'classic',
+            'pos_keyboard_priority' => array_key_exists('pos_keyboard_priority', $cfg) ? (bool) $cfg['pos_keyboard_priority'] : true,
+            'pos_auto_print_after_sale' => array_key_exists('pos_auto_print_after_sale', $cfg) ? (bool) $cfg['pos_auto_print_after_sale'] : true,
         ], 200);
     }
 
