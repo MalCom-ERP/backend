@@ -402,7 +402,7 @@ class FactureController extends Controller
             'pos_allow_change_sale_type' => array_key_exists('pos_allow_change_sale_type', $cfg) ? (bool) $cfg['pos_allow_change_sale_type'] : true,
             'pos_allow_change_payment_mode' => array_key_exists('pos_allow_change_payment_mode', $cfg) ? (bool) $cfg['pos_allow_change_payment_mode'] : true,
             'pos_allow_credit_sale' => array_key_exists('pos_allow_credit_sale', $cfg) ? (bool) $cfg['pos_allow_credit_sale'] : true,
-            'pos_entry_mode' => in_array(($cfg['pos_entry_mode'] ?? 'classic'), ['classic', 'excel'], true) ? $cfg['pos_entry_mode'] : 'classic',
+            'pos_entry_mode' => in_array(($cfg['pos_entry_mode'] ?? 'classic'), ['classic', 'excel'], true) ? ($cfg['pos_entry_mode'] ?? 'classic') : 'classic',
             'pos_keyboard_priority' => array_key_exists('pos_keyboard_priority', $cfg) ? (bool) $cfg['pos_keyboard_priority'] : true,
             'pos_auto_print_after_sale' => array_key_exists('pos_auto_print_after_sale', $cfg) ? (bool) $cfg['pos_auto_print_after_sale'] : true,
         ], 200);
@@ -455,9 +455,70 @@ class FactureController extends Controller
             'pos_allow_change_sale_type' => (bool) ($cfg['pos_allow_change_sale_type'] ?? true),
             'pos_allow_change_payment_mode' => (bool) ($cfg['pos_allow_change_payment_mode'] ?? true),
             'pos_allow_credit_sale' => (bool) ($cfg['pos_allow_credit_sale'] ?? true),
-            'pos_entry_mode' => in_array(($cfg['pos_entry_mode'] ?? 'classic'), ['classic', 'excel'], true) ? $cfg['pos_entry_mode'] : 'classic',
+            'pos_entry_mode' => in_array(($cfg['pos_entry_mode'] ?? 'classic'), ['classic', 'excel'], true) ? ($cfg['pos_entry_mode'] ?? 'classic') : 'classic',
             'pos_keyboard_priority' => array_key_exists('pos_keyboard_priority', $cfg) ? (bool) $cfg['pos_keyboard_priority'] : true,
             'pos_auto_print_after_sale' => array_key_exists('pos_auto_print_after_sale', $cfg) ? (bool) $cfg['pos_auto_print_after_sale'] : true,
+        ], 200);
+    }
+
+    /**
+     * Retourne la configuration de thème / apparence UI enregistrée pour la boutique active.
+     */
+    public function getUiTheme()
+    {
+        $boutique = $this->getActiveBoutique();
+        if (!$boutique) {
+            return response()->json(['message' => 'Boutique non identifiée'], 400);
+        }
+
+        $cfg = is_array($boutique->facture_config) ? $boutique->facture_config : [];
+        return response()->json([
+            'ui_theme' => isset($cfg['ui_theme']) && is_array($cfg['ui_theme']) ? $cfg['ui_theme'] : null,
+        ], 200);
+    }
+
+    /**
+     * Enregistre la configuration de thème / apparence UI dans facture_config['ui_theme'] sans écraser les autres clés.
+     */
+    public function updateUiTheme(Request $request)
+    {
+        $role = strtolower(trim((string) (Auth::user()?->role ?? '')));
+        if (!in_array($role, ['admin', 'admin1', 'super_admin', 'gestionnaire'], true)) {
+            return response()->json([
+                'message' => "Accès refusé. La personnalisation du thème de la boutique est réservée à l'administrateur ou au gestionnaire."
+            ], 403);
+        }
+
+        $boutique = $this->getActiveBoutique();
+        if (!$boutique) {
+            return response()->json(['message' => 'Boutique non identifiée'], 400);
+        }
+
+        $validated = $request->validate([
+            'preset' => 'sometimes|string|in:default,emerald-retail,ocean-corporate,amber-commerce,graphite-minimal,midnight-executive',
+            'colorMode' => 'sometimes|string|in:auto,light,dark',
+            'accentSource' => 'sometimes|string|in:boutique,theme,custom',
+            'accentColor' => ['nullable', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+            'fontSize' => 'sometimes|numeric|min:12|max:18',
+            'appFont' => 'sometimes|string|in:default,inter,poppins,jakarta,roboto,outfit,mono',
+            'menuFont' => 'sometimes|string|in:inherit,default,inter,poppins,jakarta,roboto,outfit,mono',
+            'menuFontSize' => 'sometimes|numeric|min:11|max:16',
+            'menuFontWeight' => 'sometimes|integer|in:400,500,600,700',
+            'menuLayout' => 'sometimes|string|in:sidebar-left,sidebar-compact,top-bar,sidebar-right',
+            'menuDensity' => 'sometimes|string|in:compact,normal,spacious',
+            'iconPack' => 'sometimes|string|in:bootstrap,bootstrap-filled,fontawesome,material,duotone-pill',
+            'linkIconPackToTheme' => 'sometimes|boolean',
+        ]);
+
+        $cfg = is_array($boutique->facture_config) ? $boutique->facture_config : [];
+        $currentTheme = isset($cfg['ui_theme']) && is_array($cfg['ui_theme']) ? $cfg['ui_theme'] : [];
+        $cfg['ui_theme'] = array_merge($currentTheme, $validated);
+        $boutique->facture_config = $cfg;
+        $boutique->save();
+
+        return response()->json([
+            'message' => 'Thème de l\'application enregistré pour la boutique !',
+            'ui_theme' => $cfg['ui_theme'],
         ], 200);
     }
 
