@@ -136,7 +136,7 @@
             const url = @json(route('admin.telemetry.live'));
             setInterval(async () => {
                 try {
-                    const r = await fetch(url, { headers: { 'Accept': 'application/json' } });
+                    const r = await fetch(url, { headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' } });
                     if (!r.ok) return;
                     const d = await r.json();
                     const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };

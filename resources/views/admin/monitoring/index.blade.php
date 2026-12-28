@@ -289,7 +289,7 @@
 
     async function refreshTelemetry() {
         try {
-            const res = await fetch(endpoint, { headers: { 'Accept': 'application/json' } });
+            const res = await fetch(endpoint, { headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' } });
             if (!res.ok) return;
             const d = await res.json();
             document.getElementById('mon-rpm').textContent = d.rpm_current ?? 0;

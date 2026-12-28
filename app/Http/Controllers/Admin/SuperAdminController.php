@@ -1735,9 +1735,16 @@ class SuperAdminController extends Controller
         ]);
 
         $userId = Auth::id();
-        $newToken = trim((string) ($validated['telegram_bot_token'] ?? ''));
-        if ($newToken !== '') {
-            \App\Models\SystemSetting::setValue('telegram_bot_token', $newToken, true, $userId);
+        $rawToken = trim((string) ($validated['telegram_bot_token'] ?? ''));
+        if ($rawToken !== '') {
+            $cleanToken = app(\App\Services\TelegramAlertService::class)->normalizeToken($rawToken);
+            if (!preg_match('/^\d+:[A-Za-z0-9_-]{20,}$/', $cleanToken)) {
+                return redirect()->route('admin.monitoring.index')
+                    ->withErrors([
+                        'telegram_bot_token' => "Format du Bot Token Telegram invalide. Utilisez le jeton exact fourni par @BotFather au format 123456789:AAH... (sans préfixe 'bot').",
+                    ]);
+            }
+            \App\Models\SystemSetting::setValue('telegram_bot_token', $cleanToken, true, $userId);
         }
 
         \App\Models\SystemSetting::setValue('telegram_chat_id', trim((string) ($validated['telegram_chat_id'] ?? '')), false, $userId);
@@ -1748,16 +1755,17 @@ class SuperAdminController extends Controller
 
         \App\Services\AuditLogService::record('superadmin', 'update', 'Mise à jour de la configuration des alertes Telegram');
 
-        return back()->with('success', 'Configuration Telegram enregistrée (jeton chiffré en base de données).');
+        return redirect()->route('admin.monitoring.index')
+            ->with('success', 'Configuration Telegram enregistrée (jeton chiffré en base de données).');
     }
 
     public function testTelegramAlert()
     {
         $res = app(\App\Services\TelegramAlertService::class)->sendTestAlert(Auth::user());
         if ($res['ok']) {
-            return back()->with('success', $res['message']);
+            return redirect()->route('admin.monitoring.index')->with('success', $res['message']);
         }
-        return back()->withErrors(['telegram' => $res['message']]);
+        return redirect()->route('admin.monitoring.index')->withErrors(['telegram' => $res['message']]);
     }
 
     private function resolveBackupPath(string $rel): ?string

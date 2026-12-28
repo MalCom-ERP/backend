@@ -19,9 +19,26 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class TelegramAlertService
 {
+    public function normalizeToken(?string $token): string
+    {
+        $t = trim((string) $token);
+        if ($t === '') {
+            return '';
+        }
+        // Retire une éventuelle URL complète https://api.telegram.org/bot...
+        if (preg_match('#api\.telegram\.org/bot([^/\s?]+)#i', $t, $m)) {
+            $t = $m[1];
+        }
+        // Retire un éventuel préfixe "bot" collé devant le token numérique
+        if (preg_match('#^bot(\d+:[A-Za-z0-9_-]+)$#i', $t, $m)) {
+            $t = $m[1];
+        }
+        return trim($t);
+    }
+
     public function getConfig(): array
     {
-        $token = (string) SystemSetting::getValue('telegram_bot_token', env('TELEGRAM_BOT_TOKEN', ''));
+        $token = $this->normalizeToken((string) SystemSetting::getValue('telegram_bot_token', env('TELEGRAM_BOT_TOKEN', '')));
         $chatId = (string) SystemSetting::getValue('telegram_chat_id', env('TELEGRAM_CHAT_ID', ''));
         $enabled = SystemSetting::getValue('telegram_enabled', null);
         $isEnabled = $enabled !== null
@@ -257,7 +274,21 @@ class TelegramAlertService
                 return ['ok' => true, 'message' => 'Alerte envoyée sur Telegram avec succès.'];
             }
 
-            $desc = (string) ($response->json('description') ?: "HTTP {$response->status()}");
+            $status = $response->status();
+            $desc = (string) ($response->json('description') ?: "HTTP {$status}");
+            $descLower = strtolower($desc);
+            if ($status === 404 || str_contains($descLower, 'not found')) {
+                return [
+                    'ok' => false,
+                    'message' => "Bot Token introuvable côté Telegram (404). Vérifiez le jeton exact fourni par @BotFather au format 123456789:AAH... (sans préfixe 'bot').",
+                ];
+            }
+            if ($status === 400 && str_contains($descLower, 'chat not found')) {
+                return [
+                    'ok' => false,
+                    'message' => "Chat ID introuvable : assurez-vous d'avoir envoyé /start à votre bot sur Telegram avant de tester.",
+                ];
+            }
             return ['ok' => false, 'message' => "Refus Telegram : {$desc}"];
         } catch (\Throwable $e) {
             return ['ok' => false, 'message' => 'Erreur réseau Telegram : ' . mb_substr($e->getMessage(), 0, 220)];

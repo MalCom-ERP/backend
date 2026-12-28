@@ -200,6 +200,7 @@
         /* ---------- n8n Studio Canvas & Thème Sombre/Clair ---------- */
         :root {
             --n8n-bg: #f4f5f8;
+            --n8n-sidebar: #ffffff;
             --n8n-dot: rgba(100, 116, 139, 0.22);
             --n8n-surface: #ffffff;
             --n8n-surface-2: #f8fafc;
@@ -211,6 +212,7 @@
         }
         html.n8n-dark {
             --n8n-bg: #111319;
+            --n8n-sidebar: #151821;
             --n8n-dot: rgba(148, 163, 184, 0.16);
             --n8n-surface: #1b1e28;
             --n8n-surface-2: #222633;
@@ -220,6 +222,42 @@
             --n8n-accent: #ff6d5a;
             --n8n-track: #2a3040;
             color-scheme: dark;
+        }
+        #sidebar {
+            background: var(--n8n-sidebar) !important;
+            border-right: 1px solid var(--n8n-border) !important;
+            color: var(--n8n-text) !important;
+        }
+        #sidebar .n8n-sidebar-sep { border-color: var(--n8n-border) !important; }
+        #sidebar .n8n-sidebar-footer { background: var(--n8n-sidebar) !important; border-color: var(--n8n-border) !important; }
+        #sidebar .n8n-sidebar-brand-logo {
+            background: var(--n8n-surface-2) !important;
+            border: 1px solid var(--n8n-border);
+        }
+        #sidebar .n8n-sidebar-brand-text { color: var(--n8n-text) !important; }
+        #sidebar .n8n-sidebar-sub { color: var(--n8n-muted) !important; }
+        #sidebar .nav-section { color: var(--n8n-muted) !important; opacity: 0.8; }
+        #sidebar .nav-link { color: var(--n8n-muted); }
+        #sidebar .nav-link:hover {
+            background: rgba(255, 109, 90, 0.08);
+            color: var(--n8n-text);
+        }
+        #sidebar .nav-link.active {
+            background: linear-gradient(90deg, rgba(255, 109, 90, 0.18) 0%, rgba(234, 75, 113, 0.08) 100%) !important;
+            color: var(--n8n-accent) !important;
+            border: 1px solid rgba(255, 109, 90, 0.35) !important;
+        }
+        #sidebar .n8n-sidebar-supervise {
+            background: var(--n8n-surface-2) !important;
+            border-color: var(--n8n-border) !important;
+            color: var(--n8n-text) !important;
+        }
+        #sidebar .n8n-sidebar-supervise:hover {
+            border-color: #ff6d5a !important;
+        }
+        #sidebar .n8n-sidebar-avatar {
+            background: linear-gradient(135deg, #ff6d5a 0%, #ea4b71 100%) !important;
+            color: #ffffff !important;
         }
         body {
             background-color: var(--n8n-bg);
@@ -339,32 +377,32 @@
 
         <!-- Menu latéral exécutif -->
         <aside id="sidebar" aria-label="Navigation principale"
-            class="fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] -translate-x-full flex-col bg-slate-950 text-slate-200 transition-transform duration-200 lg:static lg:translate-x-0 border-r border-slate-900">
-            <div class="flex items-center gap-3 border-b border-white/10 px-5 py-4">
-                <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-white p-2 shadow-sm">
+            class="fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] -translate-x-full flex-col transition-transform duration-200 lg:static lg:translate-x-0">
+            <div class="n8n-sidebar-sep flex items-center gap-3 border-b px-5 py-4">
+                <div class="n8n-sidebar-brand-logo flex h-10 w-10 items-center justify-center rounded-xl p-2 shadow-sm">
                     <img src="{{ asset('img/icone_droite.svg') }}" alt="" class="h-full w-full object-contain">
                 </div>
                 <div class="min-w-0">
                     <div class="flex items-center gap-2">
-                        <span class="text-lg font-extrabold leading-none text-white">MalCom</span>
-                        <span class="rounded-md bg-brand-500/20 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-brand-300 border border-brand-500/30">Central</span>
+                        <span class="n8n-sidebar-brand-text text-lg font-extrabold leading-none">MalCom</span>
+                        <span class="rounded-md bg-[#ff6d5a]/15 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-[#ff6d5a] border border-[#ff6d5a]/30">Central</span>
                     </div>
-                    <div class="mt-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">Console SuperAdmin</div>
+                    <div class="n8n-sidebar-sub mt-1 text-[10px] font-bold uppercase tracking-widest">Console SuperAdmin</div>
                 </div>
                 <button type="button" onclick="toggleSidebar(false)" aria-label="Fermer le menu"
-                    class="ml-auto flex h-9 w-9 items-center justify-center rounded-lg bg-white/10 text-slate-300 lg:hidden">
+                    class="ml-auto flex h-9 w-9 items-center justify-center rounded-lg border n8n-divider n8n-muted lg:hidden">
                     <i class="bi bi-x-lg"></i>
                 </button>
             </div>
 
             <div class="px-3 pt-3">
                 <button type="button" data-open="quick-supervise-dialog"
-                    class="flex w-full items-center justify-between gap-2 rounded-xl border border-indigo-400/30 bg-indigo-500/15 px-3 py-2.5 text-left text-xs font-bold text-indigo-100 hover:bg-indigo-500/25 transition-colors cursor-pointer">
+                    class="n8n-sidebar-supervise flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left text-xs font-bold transition-colors cursor-pointer">
                     <span class="flex items-center gap-2 truncate">
-                        <i class="bi bi-shield-check text-indigo-300"></i>
+                        <i class="bi bi-shield-check text-[#ff6d5a]"></i>
                         <span>Superviser une boutique</span>
                     </span>
-                    <kbd class="rounded bg-slate-900/80 px-1.5 py-0.5 font-mono text-[10px] text-indigo-200 border border-white/10">⌘K</kbd>
+                    <kbd class="rounded px-1.5 py-0.5 font-mono text-[10px] n8n-muted border n8n-divider">⌘K</kbd>
                 </button>
             </div>
 
@@ -402,19 +440,19 @@
                 </a>
             </nav>
 
-            <div class="border-t border-white/10 p-3 space-y-2.5 bg-slate-950/80">
+            <div class="n8n-sidebar-footer border-t p-3 space-y-2.5">
                 <div class="flex items-center gap-3 px-2">
-                    <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-sm font-extrabold text-white shadow-sm">
+                    <div class="n8n-sidebar-avatar flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-extrabold shadow-sm">
                         {{ strtoupper(substr(auth()->user()->name ?? 'A', 0, 1)) }}
                     </div>
                     <div class="min-w-0">
-                        <div class="truncate text-sm font-bold text-white">{{ auth()->user()->name }}</div>
-                        <div class="truncate text-[11px] text-slate-400">{{ auth()->user()->email }}</div>
+                        <div class="n8n-sidebar-brand-text truncate text-sm font-bold">{{ auth()->user()->name }}</div>
+                        <div class="n8n-sidebar-sub truncate text-[11px]">{{ auth()->user()->email }}</div>
                     </div>
                 </div>
                 <form method="POST" action="{{ route('logout') }}">
                     @csrf
-                    <button type="submit" class="btn w-full bg-rose-500/10 text-rose-300 border-rose-500/20 hover:bg-rose-500 hover:text-white">
+                    <button type="submit" class="btn w-full bg-rose-500/10 text-rose-400 border-rose-500/25 hover:bg-rose-500 hover:text-white">
                         <i class="bi bi-box-arrow-right"></i> Déconnexion
                     </button>
                 </form>
@@ -661,7 +699,7 @@
         (function pollTopbarRpm(){
             const el = document.getElementById('topbar-live-rpm');
             if (!el) return;
-            const load = () => fetch(@json(route('admin.telemetry.live')), { headers: { 'Accept': 'application/json' } })
+            const load = () => fetch(@json(route('admin.telemetry.live')), { headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' } })
                 .then(r => r.ok ? r.json() : null)
                 .then(d => { if (d && typeof d.rpm_current === 'number') el.textContent = d.rpm_current; })
                 .catch(() => {});
