@@ -150,6 +150,15 @@ class BackupAccountsCommand extends Command
             } catch (\Throwable $e) {
                 $driveMeta = ['synced' => false, 'error' => $e->getMessage()];
                 $this->warn("⚠️  Erreur synchro Google Drive (la sauvegarde locale est conservée) : " . $e->getMessage());
+                try {
+                    $tg = app(\App\Services\TelegramAlertService::class);
+                    if ($tg->getConfig()['notify_backup_fail'] ?? true) {
+                        $tg->sendCustomAlert('backup_fail', 'Échec de synchronisation Google Drive', [
+                            'Détail' => $e->getMessage(),
+                            'Sauvegarde locale' => 'Conservée sur le VPS',
+                        ], 'error');
+                    }
+                } catch (\Throwable) {}
             }
         }
 

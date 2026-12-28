@@ -22,6 +22,133 @@
         </div>
     </div>
 
+    <!-- Canvas Topologie Workflow Live (Style n8n) -->
+    <section class="n8n-canvas p-4 sm:p-5 overflow-hidden" aria-label="Topologie serveur temps réel">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div class="flex items-center gap-2">
+                <span class="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[#ff6d5a]/15 text-[#ff6d5a]"><i class="bi bi-diagram-3-fill"></i></span>
+                <div>
+                    <h2 class="text-sm font-extrabold n8n-title leading-none">Topologie Serveur en Direct</h2>
+                    <p class="text-[11px] n8n-muted mt-0.5">Flux d'exécution API → Laravel → MySQL → Alertes Telegram (actualisé toutes les 5 s)</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-2">
+                <span class="badge {{ $telemetry['status_5xx_24h'] > 0 ? 'tone-rose' : 'tone-emerald' }}" id="dash-health-badge">
+                    <span class="h-1.5 w-1.5 rounded-full {{ $telemetry['status_5xx_24h'] > 0 ? 'bg-rose-500' : 'bg-emerald-500' }} animate-pulse"></span>
+                    {{ $telemetry['success_rate'] }}% disponibilité
+                </span>
+                <a href="{{ route('admin.monitoring.index') }}" class="btn btn-ghost btn-sm">
+                    <i class="bi bi-telegram text-sky-400"></i> Configurer Telegram →
+                </a>
+            </div>
+        </div>
+
+        <div class="grid gap-4 md:grid-cols-5 items-center relative">
+            <!-- Nœud 1 : Clients -->
+            <div class="n8n-node">
+                <div class="flex items-center gap-2.5">
+                    <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-500/15 text-indigo-400"><i class="bi bi-laptop"></i></span>
+                    <div class="min-w-0">
+                        <div class="text-xs font-extrabold n8n-title truncate">Clients Web / App</div>
+                        <div class="text-[10px] n8n-muted">Trigger HTTP</div>
+                    </div>
+                </div>
+                <div class="mt-2.5 flex items-center justify-between text-[11px]">
+                    <span class="n8n-muted">Réseaux</span>
+                    <strong class="font-mono n8n-title">{{ $kpis['reseaux'] }} (+{{ $kpis['filiales'] }})</strong>
+                </div>
+                <span class="n8n-port n8n-port-right hidden md:block"></span>
+            </div>
+
+            <!-- Nœud 2 : Trafic API -->
+            <a href="{{ route('admin.monitoring.index') }}" class="n8n-node block">
+                <span class="n8n-port n8n-port-left hidden md:block"></span>
+                <div class="flex items-center gap-2.5">
+                    <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#ff6d5a]/15 text-[#ff6d5a]"><i class="bi bi-activity"></i></span>
+                    <div class="min-w-0">
+                        <div class="text-xs font-extrabold n8n-title truncate">API Gateway</div>
+                        <div class="text-[10px] n8n-muted">Trafic en direct</div>
+                    </div>
+                </div>
+                <div class="mt-2.5 flex items-baseline justify-between">
+                    <span id="dash-rpm" class="text-xl font-extrabold font-mono text-[#ff6d5a]">{{ $telemetry['rpm_current'] }}</span>
+                    <span class="text-[10px] n8n-muted">req/min · <span id="dash-24h">{{ $telemetry['total_24h'] }}</span>/24h</span>
+                </div>
+                <span class="n8n-port n8n-port-right hidden md:block"></span>
+            </a>
+
+            <!-- Nœud 3 : Laravel Engine -->
+            <a href="{{ route('admin.diagnostics.index') }}" class="n8n-node block">
+                <span class="n8n-port n8n-port-left hidden md:block"></span>
+                <div class="flex items-center gap-2.5">
+                    <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-400"><i class="bi bi-cpu-fill"></i></span>
+                    <div class="min-w-0">
+                        <div class="text-xs font-extrabold n8n-title truncate">Moteur Laravel</div>
+                        <div class="text-[10px] n8n-muted">PHP {{ $telemetry['system']['php_version'] }}</div>
+                    </div>
+                </div>
+                <div class="mt-2.5 flex items-center justify-between text-[11px]">
+                    <span class="n8n-muted">Latence moy.</span>
+                    <strong class="font-mono n8n-title"><span id="dash-lat">{{ $telemetry['avg_latency_ms'] }}</span> ms</strong>
+                </div>
+                <span class="n8n-port n8n-port-right hidden md:block"></span>
+            </a>
+
+            <!-- Nœud 4 : MySQL & Backups -->
+            <a href="{{ route('admin.backups.index') }}" class="n8n-node block">
+                <span class="n8n-port n8n-port-left hidden md:block"></span>
+                <div class="flex items-center gap-2.5">
+                    <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400"><i class="bi bi-database-check"></i></span>
+                    <div class="min-w-0">
+                        <div class="text-xs font-extrabold n8n-title truncate">MySQL &amp; Drive</div>
+                        <div class="text-[10px] n8n-muted">Ping <span id="dash-dbping">{{ $telemetry['system']['db_ping_ms'] }}</span> ms</div>
+                    </div>
+                </div>
+                <div class="mt-2.5 flex items-center justify-between text-[11px]">
+                    <span class="n8n-muted">Backup</span>
+                    <strong class="font-mono {{ $systemHealth['backup_fresh'] ? 'text-emerald-400' : 'text-amber-400' }}">{{ $systemHealth['backup_fresh'] ? 'À jour' : 'À vérifier' }}</strong>
+                </div>
+                <span class="n8n-port n8n-port-right hidden md:block"></span>
+            </a>
+
+            <!-- Nœud 5 : Bot Telegram -->
+            <a href="{{ route('admin.monitoring.index') }}" class="n8n-node block">
+                <span class="n8n-port n8n-port-left hidden md:block"></span>
+                <div class="flex items-center gap-2.5">
+                    <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sky-500/15 text-sky-400"><i class="bi bi-telegram"></i></span>
+                    <div class="min-w-0">
+                        <div class="text-xs font-extrabold n8n-title truncate">Alertes Telegram</div>
+                        <div class="text-[10px] n8n-muted">Erreurs 500</div>
+                    </div>
+                </div>
+                <div class="mt-2.5 flex items-center justify-between text-[11px]">
+                    <span class="badge {{ $telemetry['telegram']['configured'] ? 'tone-emerald' : 'tone-amber' }} !text-[10px]">
+                        {{ $telemetry['telegram']['configured'] ? 'ACTIF' : 'OFF' }}
+                    </span>
+                    <strong class="font-mono n8n-title">{{ $telemetry['telegram']['sent_24h'] }} / 24h</strong>
+                </div>
+            </a>
+        </div>
+    </section>
+
+    <script>
+        (function(){
+            const url = @json(route('admin.telemetry.live'));
+            setInterval(async () => {
+                try {
+                    const r = await fetch(url, { headers: { 'Accept': 'application/json' } });
+                    if (!r.ok) return;
+                    const d = await r.json();
+                    const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+                    set('dash-rpm', d.rpm_current ?? 0);
+                    set('dash-24h', d.total_24h ?? 0);
+                    set('dash-lat', d.avg_latency_ms ?? 0);
+                    set('dash-dbping', d.system?.db_ping_ms ?? 0);
+                } catch(e) {}
+            }, 5000);
+        })();
+    </script>
+
     <!-- KPIs Exécutifs -->
     <div class="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
         <div class="kpi-card">

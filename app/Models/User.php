@@ -73,26 +73,63 @@ class User extends Authenticatable
         return $this->isAdminRole();
     }
 
+    /**
+     * Catalogue central des permissions granulaires (RBAC fin) organisées par domaine.
+     * Rétrocompatibilité totale : si une clé n'est pas définie dans $user->permissions,
+     * hasPermission() retombe sur les droits historiques du rôle.
+     */
+    public const PERMISSIONS_CATALOG = [
+        'can_reappro' => ['category' => 'stock', 'label' => 'Réapprovisionnement de stock'],
+        'can_change_prices' => ['category' => 'stock', 'label' => 'Modification des prix'],
+        'can_edit_products' => ['category' => 'stock', 'label' => 'Modifier / supprimer des produits'],
+        'can_apply_discount' => ['category' => 'vente', 'label' => 'Accorder des remises en caisse'],
+        'can_cancel_sale' => ['category' => 'vente', 'label' => 'Annuler une vente'],
+        'can_edit_invoice' => ['category' => 'vente', 'label' => 'Modifier une facture émise'],
+        'can_sell_credit' => ['category' => 'vente', 'label' => 'Vendre à crédit'],
+        'can_sell_out_of_stock' => ['category' => 'vente', 'label' => 'Vendre hors-stock'],
+        'can_view_ca' => ['category' => 'finance', 'label' => 'Voir le Chiffre d\'Affaires'],
+        'can_view_margins' => ['category' => 'finance', 'label' => 'Voir les marges & prix d\'achat'],
+        'can_manage_expenses' => ['category' => 'finance', 'label' => 'Créer / gérer les dépenses'],
+        'can_manage_suppliers' => ['category' => 'finance', 'label' => 'Gérer fournisseurs & achats'],
+        'can_export_data' => ['category' => 'admin', 'label' => 'Exporter CSV / PDF / données'],
+        'can_view_audit_logs' => ['category' => 'admin', 'label' => 'Consulter le journal d\'audit'],
+    ];
+
     public function getEffectivePermissions(): array
     {
         $perms = is_array($this->permissions) ? $this->permissions : [];
 
+        // Résoudre explicitement chaque permission du catalogue pour le frontend
+        $resolved = [];
+        foreach (array_keys(self::PERMISSIONS_CATALOG) as $key) {
+            $resolved[$key] = $this->hasPermission($key);
+        }
+        $resolved['max_discount_pct'] = $this->getMaxDiscountPct();
+
         if ($this->isGestionnaireRole()) {
-            $perms['can_reappro'] = false;
-            $perms['can_change_prices'] = false;
+            $resolved['can_reappro'] = false;
+            $resolved['can_change_prices'] = false;
+            $resolved['can_edit_products'] = false;
         }
 
-        return $perms;
+        return array_merge($perms, $resolved);
+    }
+
+    public function getMaxDiscountPct(): float
+    {
+        if ($this->isAdminRole()) {
+            return 100.0;
+        }
+        $perms = is_array($this->permissions) ? $this->permissions : [];
+        if (array_key_exists('max_discount_pct', $perms) && is_numeric($perms['max_discount_pct'])) {
+            return max(0.0, min(100.0, (float) $perms['max_discount_pct']));
+        }
+        $role = strtolower(trim((string) $this->role));
+        return $role === 'gestionnaire' ? 20.0 : ($role === 'vendeur' ? 5.0 : 0.0);
     }
 
     /**
      * Vérifie si l'utilisateur possède une permission spécifique (par son rôle par défaut ou par délégation).
-     * Permissions supportées :
-     * - can_reappro : Réapprovisionnement de stock (Admin uniquement)
-     * - can_change_prices : Modification des prix d'achat/vente (Admin uniquement pour gestionnaire)
-     * - can_edit_products : Modification / suppression / import de produits (Admin uniquement)
-     * - can_view_ca : Consultation du Chiffre d'Affaires (Admin & Comptable par défaut)
-     * - can_view_margins : Consultation des marges et prix d'achat (Admin par défaut)
      */
     public function hasPermission(string $permission): bool
     {
@@ -113,12 +150,20 @@ class User extends Authenticatable
             return (bool) $perms[$permission];
         }
 
-        // Droits par défaut selon le rôle si non spécifié dans permissions
-        if ($permission === 'can_view_ca' && $role === 'comptable') {
-            return true;
-        }
-
-        return false;
+        // Droits par défaut rétrocompatibles selon le rôle si non spécifié dans permissions
+        return match ($permission) {
+            'can_view_ca' => $role === 'comptable',
+            'can_view_audit_logs' => $role === 'comptable',
+            'can_manage_expenses' => in_array($role, ['gestionnaire', 'comptable'], true),
+            'can_manage_suppliers' => in_array($role, ['gestionnaire', 'comptable'], true),
+            'can_export_data' => in_array($role, ['gestionnaire', 'comptable'], true),
+            'can_apply_discount' => in_array($role, ['gestionnaire', 'vendeur'], true),
+            'can_sell_credit' => in_array($role, ['gestionnaire', 'vendeur'], true),
+            'can_sell_out_of_stock' => $role === 'gestionnaire',
+            'can_cancel_sale' => $role === 'gestionnaire',
+            'can_edit_invoice' => $role === 'gestionnaire',
+            default => false,
+        };
     }
 
     /**

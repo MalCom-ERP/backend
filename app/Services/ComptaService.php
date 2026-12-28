@@ -354,18 +354,33 @@ class ComptaService
     /**
      * Générer le prochain numéro de pièce
      */
-    public function generateNumeroPiece(string $journalCode, int $boutiqueId): string
+    public function generateNumeroPiece(string $journalCode, int $boutiqueId, ?string $date = null): string
     {
-        $year = date('Y');
+        $year = $date ? Carbon::parse($date)->format('Y') : date('Y');
         $journal = $this->getJournal($journalCode, $boutiqueId);
         $journalId = $journal ? $journal->id : 1;
+        $prefix = sprintf('%s-%s-', strtoupper($journalCode), $year);
 
-        $count = EcritureComptable::where('boutique_id', $boutiqueId)
+        $lastPiece = EcritureComptable::where('boutique_id', $boutiqueId)
             ->where('journal_id', $journalId)
-            ->whereYear('date_ecriture', $year)
-            ->count() + 1;
+            ->where('numero_piece', 'like', $prefix . '%')
+            ->lockForUpdate()
+            ->orderByDesc('numero_piece')
+            ->value('numero_piece');
 
-        return sprintf('%s-%s-%05d', $journalCode, $year, $count);
+        $nextSeq = 1;
+        if (is_string($lastPiece) && preg_match('/-(\d+)$/', $lastPiece, $m)) {
+            $nextSeq = ((int) $m[1]) + 1;
+        } else {
+            $count = EcritureComptable::where('boutique_id', $boutiqueId)
+                ->where('journal_id', $journalId)
+                ->whereYear('date_ecriture', $year)
+                ->lockForUpdate()
+                ->count();
+            $nextSeq = $count + 1;
+        }
+
+        return sprintf('%s-%s-%05d', strtoupper($journalCode), $year, $nextSeq);
     }
 
     /**
@@ -431,15 +446,14 @@ class ComptaService
             throw new \Exception("Une écriture comptable doit avoir un montant supérieur à zéro.");
         }
 
-        $numeroPiece = $this->generateNumeroPiece($journalCode, $boutiqueId);
-
         $dateYmd = Carbon::parse($date)->format('Y-m-d');
         $exercice = ExerciceComptable::where('boutique_id', $boutiqueId)
             ->where('date_debut', '<=', $dateYmd)
             ->where('date_fin', '>=', $dateYmd)
             ->first();
 
-        return DB::transaction(function () use ($boutiqueId, $exercice, $journal, $date, $numeroPiece, $libelle, $sourceType, $sourceId, $userId, $lignes) {
+        return DB::transaction(function () use ($boutiqueId, $exercice, $journal, $journalCode, $date, $libelle, $sourceType, $sourceId, $userId, $lignes) {
+            $numeroPiece = $this->generateNumeroPiece($journalCode, $boutiqueId, $date);
             $ecriture = EcritureComptable::create([
                 'boutique_id' => $boutiqueId,
                 'exercice_id' => $exercice?->id,

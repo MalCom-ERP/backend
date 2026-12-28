@@ -1252,6 +1252,12 @@ class ProduitController extends Controller
         }]);
 
         BoutiqueCacheService::bump($boutique_id, ['produits', 'dashboard']);
+        \App\Services\AuditLogService::record('produits', 'create', "Produit ajouté : {$produit->libelle} ({$produit->reference})", [
+            'boutique_id' => (int) $boutique_id,
+            'entity_type' => 'Produit',
+            'entity_id' => $produit->id,
+            'new_values' => ['libelle' => $produit->libelle, 'reference' => $produit->reference],
+        ]);
 
         return response()->json($produit, 201);
     }
@@ -1423,6 +1429,11 @@ class ProduitController extends Controller
         }]);
 
         BoutiqueCacheService::bump($boutique_id, ['produits', 'dashboard']);
+        \App\Services\AuditLogService::record('produits', 'update', "Produit modifié : {$produit->libelle} ({$produit->reference})", [
+            'boutique_id' => (int) $boutique_id,
+            'entity_type' => 'Produit',
+            'entity_id' => $produit->id,
+        ]);
 
         return response()->json(['message' => 'Produit modifié avec succès', 'produit' => $produit], 200);
     }

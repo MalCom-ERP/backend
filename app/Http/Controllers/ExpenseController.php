@@ -83,6 +83,12 @@ class ExpenseController extends Controller
         }
 
         BoutiqueCacheService::bump((int) $boutiqueId, ['dashboard', 'expenses']);
+        \App\Services\AuditLogService::record('depenses', 'create', "Dépense créée : {$expense->type} ({$expense->montant})", [
+            'boutique_id' => (int) $boutiqueId,
+            'entity_type' => 'Expense',
+            'entity_id' => $expense->id,
+            'new_values' => ['type' => $expense->type, 'montant' => $expense->montant, 'mode_paiement' => $expense->mode_paiement],
+        ]);
 
         return response()->json($expense, 201);
     }
@@ -144,6 +150,11 @@ class ExpenseController extends Controller
         $boutiqueId = (int) $expense->boutique_id;
         $expense->delete();
         BoutiqueCacheService::bump($boutiqueId, ['dashboard', 'expenses']);
+        \App\Services\AuditLogService::record('depenses', 'delete', "Dépense supprimée : {$expense->type} ({$expense->montant})", [
+            'boutique_id' => (int) $boutiqueId,
+            'entity_type' => 'Expense',
+            'entity_id' => $expense->id,
+        ]);
         return response()->json(['message' => 'Dépense supprimée avec succès']);
     }
 

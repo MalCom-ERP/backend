@@ -43,6 +43,7 @@ $app = Application::configure(basePath: dirname(__DIR__))
         
         $middleware->appendToGroup('api', [
             \App\Http\Middleware\DetectShopNature::class,
+            \App\Http\Middleware\TrackServerTraffic::class,
         ]);
 
         $middleware->redirectGuestsTo(function (\Illuminate\Http\Request $request) {
@@ -54,6 +55,14 @@ $app = Application::configure(basePath: dirname(__DIR__))
         });
     })
     ->withExceptions(function (Exceptions $exceptions) {
+        $exceptions->reportable(function (\Throwable $e) {
+            try {
+                app(\App\Services\TelegramAlertService::class)->notifyException($e);
+            } catch (\Throwable) {
+                // Ne jamais masquer l'exception originale
+            }
+        });
+
         $exceptions->shouldRenderJsonWhen(function ($request, $e) {
             if ($request->is('api/*')) {
                 return true;

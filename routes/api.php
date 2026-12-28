@@ -123,6 +123,7 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
         Route::put('pos-preferences', [FactureController::class, 'updatePosPreferences']);
         Route::get('ui-theme', [FactureController::class, 'getUiTheme']);
         Route::put('ui-theme', [FactureController::class, 'updateUiTheme']);
+        Route::get('audit-logs', [\App\Http\Controllers\AuditLogController::class, 'index']);
         Route::get('hardware/devices', [\App\Http\Controllers\HardwareController::class, 'devices']);
         Route::get('facturations/{annee?}', [FactureController::class, 'index']);
         Route::get('facture/{id}', [FactureController::class, 'detailFacture']);

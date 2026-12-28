@@ -562,6 +562,12 @@ class VenteController extends Controller
 
             DB::commit();
             BoutiqueCacheService::bump($boutique_id, ['ventes', 'produits', 'dashboard', 'clients']);
+            \App\Services\AuditLogService::record('ventes', 'update', "Rectification de la vente #{$vente->id} (nouveau montant : {$montantFinalApresRemise})", [
+                'boutique_id' => (int) $boutique_id,
+                'entity_type' => 'Vente',
+                'entity_id' => $vente->id,
+                'new_values' => ['montant_total' => $montantFinalApresRemise, 'date_vente' => $vente->date_vente],
+            ]);
 
             return response()->json([
                 'message' => 'Vente rectifiée avec succès et comptabilisée',
@@ -652,6 +658,11 @@ class VenteController extends Controller
         $vente->surplus = 0;
         $vente->save();
         BoutiqueCacheService::bump($boutique_id, ['ventes', 'produits', 'dashboard']);
+        \App\Services\AuditLogService::record('ventes', 'cancel', "Annulation de la vente #{$vente->id}", [
+            'boutique_id' => (int) $boutique_id,
+            'entity_type' => 'Vente',
+            'entity_id' => $vente->id,
+        ]);
 
         return response()->json(['message' => 'Vente annulée avec succès'], 200);
     }
@@ -772,6 +783,11 @@ class VenteController extends Controller
 
             DB::commit();
             BoutiqueCacheService::bump($boutique_id, ['ventes', 'produits', 'dashboard', 'clients']);
+            \App\Services\AuditLogService::record('ventes', 'cancel', "Annulation complète de la vente #{$vente->id}", [
+                'boutique_id' => (int) $boutique_id,
+                'entity_type' => 'Vente',
+                'entity_id' => $vente->id,
+            ]);
             return response()->json(["message" => "Vente Annulée avec succès"], 200);
         } catch (\Exception $e) {
             DB::rollBack();
@@ -2214,6 +2230,12 @@ class VenteController extends Controller
 
             DB::commit();
             BoutiqueCacheService::bump($boutique_id, ['ventes', 'produits', 'dashboard', 'clients']);
+            \App\Services\AuditLogService::record('ventes', 'create', "Nouvelle vente #{$vente->id} ({$vente->montant_total})", [
+                'boutique_id' => (int) $boutique_id,
+                'entity_type' => 'Vente',
+                'entity_id' => $vente->id,
+                'new_values' => ['montant_total' => $vente->montant_total, 'mode_paiement' => $vente->mode_paiement],
+            ]);
             if ($enlevementAutreDepot && $entrepotEnlevementId) {
                 BoutiqueCacheService::bump($entrepotEnlevementId, ['produits', 'dashboard']);
             }
@@ -2682,6 +2704,11 @@ class VenteController extends Controller
 
             DB::commit();
             BoutiqueCacheService::bump($boutique_id, ['ventes', 'produits', 'dashboard', 'clients']);
+            \App\Services\AuditLogService::record('ventes', 'convert', "Conversion pro-forma en vente #{$vente->id} ({$vente->montant_total})", [
+                'boutique_id' => (int) $boutique_id,
+                'entity_type' => 'Vente',
+                'entity_id' => $vente->id,
+            ]);
             return response()->json([
                 'message' => 'Conversion réussie',
                 'venteID' => $vente->id,
