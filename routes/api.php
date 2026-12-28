@@ -120,6 +120,7 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
         Route::put('facturations/configuration', [FactureController::class, 'updateConfiguration']);
         Route::get('pos-preferences', [FactureController::class, 'getPosPreferences']);
         Route::put('pos-preferences', [FactureController::class, 'updatePosPreferences']);
+        Route::get('hardware/devices', [\App\Http\Controllers\HardwareController::class, 'devices']);
         Route::get('facturations/{annee?}', [FactureController::class, 'index']);
         Route::get('facture/{id}', [FactureController::class, 'detailFacture']);
 
