@@ -56,11 +56,20 @@
                 <div class="text-lg font-black text-emerald" style="margin-top: 2px;">{{ number_format($synthese['total_montant'] ?? 0, 0, ',', ' ') }} {{ $devise }}</div>
                 <div class="text-xs text-slate">Suivi {{ number_format($synthese['total_montant_suivi'] ?? 0, 0, ',', ' ') }} · Caisse {{ number_format($synthese['total_montant_pos'] ?? 0, 0, ',', ' ') }}</div>
             </td>
-            <td style="width: 25%; border: 1px solid #c7d2fe; border-radius: 5px; padding: 7px 10px; background: #eef2ff;">
-                <div class="text-xs uppercase font-bold" style="color: {{ $s }};">Total à payer estimé</div>
-                <div class="text-lg font-black" style="color: {{ $s }}; margin-top: 2px;">{{ number_format($synthese['total_a_payer'] ?? 0, 0, ',', ' ') }} {{ $devise }}</div>
-                <div class="text-xs text-slate">Comm. {{ number_format($synthese['total_commissions'] ?? 0, 0, ',', ' ') }} · Base {{ number_format($synthese['total_salaires_base'] ?? 0, 0, ',', ' ') }}</div>
-            </td>
+            @if(!empty($synthese['can_see_profit']))
+                @php $bnGlobal = (float) ($synthese['total_benefice_net'] ?? 0); @endphp
+                <td style="width: 25%; border: 1px solid {{ $bnGlobal >= 0 ? '#c7d2fe' : '#fecdd3' }}; border-radius: 5px; padding: 7px 10px; background: {{ $bnGlobal >= 0 ? '#eef2ff' : '#fff1f2' }};">
+                    <div class="text-xs uppercase font-bold" style="color: {{ $bnGlobal >= 0 ? $s : '#be123c' }};">Bénéfice net</div>
+                    <div class="text-lg font-black" style="color: {{ $bnGlobal >= 0 ? $s : '#be123c' }}; margin-top: 2px;">{{ number_format($bnGlobal, 0, ',', ' ') }} {{ $devise }}</div>
+                    <div class="text-xs text-slate">Coût {{ number_format($synthese['total_cout_achat'] ?? 0, 0, ',', ' ') }} · Marge {{ number_format($synthese['taux_marge'] ?? 0, 1, ',', ' ') }} %</div>
+                </td>
+            @else
+                <td style="width: 25%; border: 1px solid #c7d2fe; border-radius: 5px; padding: 7px 10px; background: #eef2ff;">
+                    <div class="text-xs uppercase font-bold" style="color: {{ $s }};">Total à payer estimé</div>
+                    <div class="text-lg font-black" style="color: {{ $s }}; margin-top: 2px;">{{ number_format($synthese['total_a_payer'] ?? 0, 0, ',', ' ') }} {{ $devise }}</div>
+                    <div class="text-xs text-slate">Comm. {{ number_format($synthese['total_commissions'] ?? 0, 0, ',', ' ') }} · Base {{ number_format($synthese['total_salaires_base'] ?? 0, 0, ',', ' ') }}</div>
+                </td>
+            @endif
         </tr>
     </table>
 
@@ -74,9 +83,12 @@
                 <th class="text-center" style="width: 9%;">Articles Nets</th>
                 <th class="text-center" style="width: 8%;">Livraisons</th>
                 <th class="text-right" style="width: 13%;">CA Suivi</th>
-                <th class="text-right" style="width: 13%;">CA Total ({{ $devise }})</th>
-                <th class="text-center" style="width: 7%;">Comm. %</th>
-                <th class="text-right" style="width: 17%;">À payer estimé</th>
+                <th class="text-right" style="width: 12%;">CA Total ({{ $devise }})</th>
+                @if(!empty($synthese['can_see_profit']))
+                    <th class="text-right" style="width: 12%;">Bénéfice Net</th>
+                @endif
+                <th class="text-center" style="width: 6%;">Comm. %</th>
+                <th class="text-right" style="width: {{ !empty($synthese['can_see_profit']) ? '12%' : '17%' }};">À payer estimé</th>
             </tr>
         </thead>
         <tbody>
@@ -92,12 +104,16 @@
                     <td class="text-center">{{ $r['nb_livraisons'] }}</td>
                     <td class="text-right">{{ number_format($r['montant_suivi'], 0, ',', ' ') }}</td>
                     <td class="text-right font-bold text-dark">{{ number_format($r['total_montant'], 0, ',', ' ') }}</td>
+                    @if(!empty($synthese['can_see_profit']))
+                        @php $bnRow = (float) ($r['benefice_net'] ?? 0); @endphp
+                        <td class="text-right font-bold" style="color: {{ $bnRow >= 0 ? '#047857' : '#be123c' }};">{{ number_format($bnRow, 0, ',', ' ') }}</td>
+                    @endif
                     <td class="text-center">{{ number_format($r['taux_commission'], 1, ',', ' ') }}%</td>
                     <td class="text-right font-bold" style="color: {{ $s }};">{{ number_format($r['total_a_payer'], 0, ',', ' ') }} {{ $devise }}</td>
                 </tr>
             @empty
                 <tr>
-                    <td colspan="9" class="text-center text-muted" style="padding: 16px;">Aucun membre du personnel trouvé pour cette période.</td>
+                    <td colspan="{{ !empty($synthese['can_see_profit']) ? 10 : 9 }}" class="text-center text-muted" style="padding: 16px;">Aucun membre du personnel trouvé pour cette période.</td>
                 </tr>
             @endforelse
         </tbody>

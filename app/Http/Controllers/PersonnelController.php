@@ -2,7 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Inventaire;
 use App\Models\Personnel;
+use App\Models\Produit;
+use App\Models\Stock;
 use App\Models\SuiviLivraison;
 use App\Models\SuiviLivraisonLigne;
 use App\Models\User;
@@ -357,21 +360,30 @@ class PersonnelController extends Controller
         $boutiqueId = (int) $this->getBoutiqueId();
         $personnel = Personnel::where('boutique_id', $boutiqueId)->findOrFail($id);
 
+        /** @var \App\Models\User|null $authUser */
+        $authUser = Auth::user();
+        $canSeeProfit = $authUser ? $authUser->isAdminRole() : false;
+
         [$startDate, $endDate] = $this->resolvePeriodBounds($request);
-        $details = $this->fetchPersonnelArticleDetails($boutiqueId, $personnel, $startDate, $endDate);
+        $details = $this->fetchPersonnelArticleDetails($boutiqueId, $personnel, $startDate, $endDate, $canSeeProfit);
 
         return response()->json([
             'personnel' => $personnel,
             'period' => ['start_date' => $startDate, 'end_date' => $endDate],
+            'can_see_profit' => $canSeeProfit,
             'details' => $details,
         ], 200);
     }
 
     /**
-     * Calcule les performances et l'estimation de rémunération (réutilisé par PdfController).
+     * Calcule les performances, le bénéfice net réel et l'estimation de rémunération (réutilisé par PdfController).
      */
     public function computePerformancesData(int $boutiqueId, Request $request): array
     {
+        /** @var \App\Models\User|null $authUser */
+        $authUser = Auth::user();
+        $canSeeProfit = $authUser ? $authUser->isAdminRole() : false;
+
         [$startDate, $endDate] = $this->resolvePeriodBounds($request);
         $fonctionFilter = trim((string) $request->input('fonction', ''));
         $vendeurId = $request->filled('vendeur_id') ? (int) $request->input('vendeur_id') : null;
@@ -430,34 +442,116 @@ class PersonnelController extends Controller
             ->get()
             ->keyBy('livreur_id');
 
+        // Pré-chargement des prix d'achat réels si administrateur
+        $stocksPrixAchat = collect();
+        $prixAchatByProduitId = [];
+        $prixAchatByNom = [];
+        $suiviCoutByVendeur = [];
+        $prixHistoriques = [];
+
+        if ($canSeeProfit) {
+            $stocksPrixAchat = Stock::where('boutique_id', $boutiqueId)->pluck('prix_achat', 'produit_id');
+            if ($stocksPrixAchat->isNotEmpty()) {
+                Produit::whereIn('id', $stocksPrixAchat->keys())
+                    ->get(['id', 'nom'])
+                    ->each(function ($prod) use ($stocksPrixAchat, &$prixAchatByProduitId, &$prixAchatByNom) {
+                        $pa = (float) ($stocksPrixAchat[$prod->id] ?? 0);
+                        $prixAchatByProduitId[(int) $prod->id] = $pa;
+                        $key = mb_strtolower(trim((string) $prod->nom), 'UTF-8');
+                        if ($key !== '' && !isset($prixAchatByNom[$key])) {
+                            $prixAchatByNom[$key] = $pa;
+                        }
+                    });
+            }
+
+            // Coût d'achat réel des lignes de suivi par vendeur
+            $suiviCostLines = SuiviLivraisonLigne::query()
+                ->join('suivi_livraisons', 'suivi_livraisons.id', '=', 'suivi_livraison_lignes.suivi_livraison_id')
+                ->where('suivi_livraisons.boutique_id', $boutiqueId)
+                ->where('suivi_livraisons.statut', '!=', 'annule')
+                ->whereNotNull('suivi_livraison_lignes.vendeur_id')
+                ->where('suivi_livraison_lignes.quantite_nette', '>', 0)
+                ->when($startDate, fn ($q) => $q->whereDate('suivi_livraisons.date_suivi', '>=', $startDate))
+                ->when($endDate, fn ($q) => $q->whereDate('suivi_livraisons.date_suivi', '<=', $endDate))
+                ->get([
+                    'suivi_livraison_lignes.vendeur_id',
+                    'suivi_livraison_lignes.produit_id',
+                    'suivi_livraison_lignes.libelle',
+                    'suivi_livraison_lignes.quantite_nette',
+                ]);
+
+            foreach ($suiviCostLines as $scl) {
+                $pa = $scl->produit_id
+                    ? ($prixAchatByProduitId[(int) $scl->produit_id] ?? 0.0)
+                    : ($prixAchatByNom[mb_strtolower(trim((string) $scl->libelle), 'UTF-8')] ?? 0.0);
+                $cout = round((float) $scl->quantite_nette * $pa, 2);
+                $vid = (int) $scl->vendeur_id;
+                $suiviCoutByVendeur[$vid] = ($suiviCoutByVendeur[$vid] ?? 0.0) + $cout;
+            }
+        }
+
         // Pré-agrégation des ventes POS/Caisse sur la période
-        $ventesPos = Vente::with('detailVentes:id,vente_id,quantite')
+        $ventesPos = Vente::with($canSeeProfit
+            ? ['detailVentes:id,vente_id,produit_id,quantite,quantite_conditionnement,prix_achat_unitaire']
+            : ['detailVentes:id,vente_id,quantite'])
             ->where('boutique_id', $boutiqueId)
             ->whereIn('statut', ['validee', 'payee', 'credit'])
             ->when($startDate, fn ($q) => $q->whereDate('date_vente', '>=', $startDate))
             ->when($endDate, fn ($q) => $q->whereDate('date_vente', '<=', $endDate))
             ->get(['id', 'user_id', 'personnel_id', 'montant_total', 'statut', 'date_vente']);
 
+        if ($canSeeProfit && $ventesPos->isNotEmpty()) {
+            foreach (array_chunk($ventesPos->pluck('id')->all(), 1000) as $chunk) {
+                Inventaire::where('boutique_id', $boutiqueId)
+                    ->whereIn('vente_id', $chunk)
+                    ->where('type', 'retrait')
+                    ->whereNotNull('produit_id')
+                    ->get(['vente_id', 'produit_id', 'prix_achat'])
+                    ->each(function ($inv) use (&$prixHistoriques) {
+                        if ($inv->prix_achat !== null) {
+                            $prixHistoriques[$inv->vente_id . ':' . $inv->produit_id] = (float) $inv->prix_achat;
+                        }
+                    });
+            }
+        }
+
         $posByPersonnelId = [];
         $posByUserId = [];
         foreach ($ventesPos as $v) {
             $qte = (float) $v->detailVentes->sum('quantite');
             $montant = (float) $v->montant_total;
+            $coutVente = 0.0;
+
+            if ($canSeeProfit) {
+                foreach ($v->detailVentes as $d) {
+                    $facteur = max(0.001, (float) ($d->quantite_conditionnement ?: 1));
+                    $qteBase = round((float) $d->quantite * $facteur, 3);
+                    $paBase = $d->produit_id === null
+                        ? (float) ($d->prix_achat_unitaire ?? 0)
+                        : ($prixHistoriques[$v->id . ':' . $d->produit_id]
+                            ?? (float) ($stocksPrixAchat[$d->produit_id] ?? 0));
+                    $coutVente += round($qteBase * $paBase, 2);
+                }
+            }
+
             if ($v->personnel_id) {
                 $pid = (int) $v->personnel_id;
                 $posByPersonnelId[$pid]['nb'] = ($posByPersonnelId[$pid]['nb'] ?? 0) + 1;
                 $posByPersonnelId[$pid]['articles'] = ($posByPersonnelId[$pid]['articles'] ?? 0.0) + $qte;
                 $posByPersonnelId[$pid]['montant'] = ($posByPersonnelId[$pid]['montant'] ?? 0.0) + $montant;
+                $posByPersonnelId[$pid]['cout'] = ($posByPersonnelId[$pid]['cout'] ?? 0.0) + $coutVente;
             } elseif ($v->user_id) {
                 $uid = (int) $v->user_id;
                 $posByUserId[$uid]['nb'] = ($posByUserId[$uid]['nb'] ?? 0) + 1;
                 $posByUserId[$uid]['articles'] = ($posByUserId[$uid]['articles'] ?? 0.0) + $qte;
                 $posByUserId[$uid]['montant'] = ($posByUserId[$uid]['montant'] ?? 0.0) + $montant;
+                $posByUserId[$uid]['cout'] = ($posByUserId[$uid]['cout'] ?? 0.0) + $coutVente;
             }
         }
 
         $rows = [];
         $synthese = [
+            'can_see_profit' => $canSeeProfit,
             'total_personnels' => $personnels->count(),
             'total_ventes_suivi' => 0,
             'total_ventes_pos' => 0,
@@ -468,6 +562,13 @@ class PersonnelController extends Controller
             'total_montant_suivi' => 0.0,
             'total_montant_pos' => 0.0,
             'total_montant' => 0.0,
+            'total_cout_achat_suivi' => $canSeeProfit ? 0.0 : null,
+            'total_cout_achat_pos' => $canSeeProfit ? 0.0 : null,
+            'total_cout_achat' => $canSeeProfit ? 0.0 : null,
+            'total_benefice_net_suivi' => $canSeeProfit ? 0.0 : null,
+            'total_benefice_net_pos' => $canSeeProfit ? 0.0 : null,
+            'total_benefice_net' => $canSeeProfit ? 0.0 : null,
+            'taux_marge' => $canSeeProfit ? 0.0 : null,
             'total_commissions' => 0.0,
             'total_salaires_base' => 0.0,
             'total_a_payer' => 0.0,
@@ -485,8 +586,8 @@ class PersonnelController extends Controller
             $nbLivraisons = (int) ($sl->nb_livraisons ?? 0);
             $articlesLivres = round((float) ($sl->articles_livres ?? 0), 3);
 
-            $pStats = $posByPersonnelId[$p->id] ?? ['nb' => 0, 'articles' => 0.0, 'montant' => 0.0];
-            $uStats = $p->user_id ? ($posByUserId[(int) $p->user_id] ?? ['nb' => 0, 'articles' => 0.0, 'montant' => 0.0]) : ['nb' => 0, 'articles' => 0.0, 'montant' => 0.0];
+            $pStats = $posByPersonnelId[$p->id] ?? ['nb' => 0, 'articles' => 0.0, 'montant' => 0.0, 'cout' => 0.0];
+            $uStats = $p->user_id ? ($posByUserId[(int) $p->user_id] ?? ['nb' => 0, 'articles' => 0.0, 'montant' => 0.0, 'cout' => 0.0]) : ['nb' => 0, 'articles' => 0.0, 'montant' => 0.0, 'cout' => 0.0];
 
             $nbVentesPos = (int) ($pStats['nb'] + $uStats['nb']);
             $articlesPos = round((float) ($pStats['articles'] + $uStats['articles']), 3);
@@ -495,6 +596,14 @@ class PersonnelController extends Controller
             $totalVentes = $nbVentesSuivi + $nbVentesPos;
             $totalArticles = round($articlesSuivi + $articlesPos, 3);
             $totalMontant = round($montantSuivi + $montantPos, 2);
+
+            $coutSuivi = $canSeeProfit ? round((float) ($suiviCoutByVendeur[$p->id] ?? 0.0), 2) : null;
+            $coutPos = $canSeeProfit ? round((float) ($pStats['cout'] + $uStats['cout']), 2) : null;
+            $coutTotal = $canSeeProfit ? round($coutSuivi + $coutPos, 2) : null;
+            $beneficeSuivi = $canSeeProfit ? round($montantSuivi - $coutSuivi, 2) : null;
+            $beneficePos = $canSeeProfit ? round($montantPos - $coutPos, 2) : null;
+            $beneficeNet = $canSeeProfit ? round($totalMontant - $coutTotal, 2) : null;
+            $tauxMarge = $canSeeProfit ? ($totalMontant > 0 ? round(($beneficeNet / $totalMontant) * 100, 1) : 0.0) : null;
 
             $tauxCommission = (float) $p->taux_commission;
             $salaireBase = (float) $p->salaire_base;
@@ -523,6 +632,13 @@ class PersonnelController extends Controller
                 'total_ventes' => $totalVentes,
                 'total_articles' => $totalArticles,
                 'total_montant' => $totalMontant,
+                'cout_achat_suivi' => $coutSuivi,
+                'benefice_net_suivi' => $beneficeSuivi,
+                'cout_achat_pos' => $coutPos,
+                'benefice_net_pos' => $beneficePos,
+                'cout_achat_total' => $coutTotal,
+                'benefice_net' => $beneficeNet,
+                'taux_marge' => $tauxMarge,
                 'taux_commission' => $tauxCommission,
                 'commission_estimee' => $commissionEstimee,
                 'salaire_base' => $salaireBase,
@@ -538,9 +654,23 @@ class PersonnelController extends Controller
             $synthese['total_montant_suivi'] = round($synthese['total_montant_suivi'] + $montantSuivi, 2);
             $synthese['total_montant_pos'] = round($synthese['total_montant_pos'] + $montantPos, 2);
             $synthese['total_montant'] = round($synthese['total_montant'] + $totalMontant, 2);
+            if ($canSeeProfit) {
+                $synthese['total_cout_achat_suivi'] = round($synthese['total_cout_achat_suivi'] + $coutSuivi, 2);
+                $synthese['total_cout_achat_pos'] = round($synthese['total_cout_achat_pos'] + $coutPos, 2);
+                $synthese['total_cout_achat'] = round($synthese['total_cout_achat'] + $coutTotal, 2);
+                $synthese['total_benefice_net_suivi'] = round($synthese['total_benefice_net_suivi'] + $beneficeSuivi, 2);
+                $synthese['total_benefice_net_pos'] = round($synthese['total_benefice_net_pos'] + $beneficePos, 2);
+                $synthese['total_benefice_net'] = round($synthese['total_benefice_net'] + $beneficeNet, 2);
+            }
             $synthese['total_commissions'] = round($synthese['total_commissions'] + $commissionEstimee, 2);
             $synthese['total_salaires_base'] = round($synthese['total_salaires_base'] + $salaireBase, 2);
             $synthese['total_a_payer'] = round($synthese['total_a_payer'] + $totalAPayer, 2);
+        }
+
+        if ($canSeeProfit) {
+            $synthese['taux_marge'] = $synthese['total_montant'] > 0
+                ? round(($synthese['total_benefice_net'] / $synthese['total_montant']) * 100, 1)
+                : 0.0;
         }
 
         usort($rows, fn ($a, $b) => $b['total_montant'] <=> $a['total_montant'] ?: $b['total_articles'] <=> $a['total_articles']);
@@ -549,7 +679,7 @@ class PersonnelController extends Controller
         $selectedPersonnel = null;
         if ($vendeurId && $personnels->count() === 1) {
             $selectedPersonnel = $personnels->first();
-            $details = $this->fetchPersonnelArticleDetails($boutiqueId, $selectedPersonnel, $startDate, $endDate);
+            $details = $this->fetchPersonnelArticleDetails($boutiqueId, $selectedPersonnel, $startDate, $endDate, $canSeeProfit);
         }
 
         return [
@@ -567,9 +697,30 @@ class PersonnelController extends Controller
     /**
      * Liste détaillée des articles vendus (Suivi + Caisse) pour un vendeur donné.
      */
-    private function fetchPersonnelArticleDetails(int $boutiqueId, Personnel $personnel, ?string $startDate, ?string $endDate): array
+    private function fetchPersonnelArticleDetails(int $boutiqueId, Personnel $personnel, ?string $startDate, ?string $endDate, bool $canSeeProfit = false): array
     {
         $details = [];
+
+        $stocksPrixAchat = collect();
+        $prixAchatByProduitId = [];
+        $prixAchatByNom = [];
+        $prixHistoriques = [];
+
+        if ($canSeeProfit) {
+            $stocksPrixAchat = Stock::where('boutique_id', $boutiqueId)->pluck('prix_achat', 'produit_id');
+            if ($stocksPrixAchat->isNotEmpty()) {
+                Produit::whereIn('id', $stocksPrixAchat->keys())
+                    ->get(['id', 'nom'])
+                    ->each(function ($prod) use ($stocksPrixAchat, &$prixAchatByProduitId, &$prixAchatByNom) {
+                        $pa = (float) ($stocksPrixAchat[$prod->id] ?? 0);
+                        $prixAchatByProduitId[(int) $prod->id] = $pa;
+                        $key = mb_strtolower(trim((string) $prod->nom), 'UTF-8');
+                        if ($key !== '' && !isset($prixAchatByNom[$key])) {
+                            $prixAchatByNom[$key] = $pa;
+                        }
+                    });
+            }
+        }
 
         $suiviLignes = SuiviLivraisonLigne::query()
             ->with('suivi:id,reference,date_suivi,observations')
@@ -584,6 +735,16 @@ class PersonnelController extends Controller
             ->get();
 
         foreach ($suiviLignes as $l) {
+            $montant = (float) $l->montant;
+            $cout = null;
+            $benefice = null;
+            if ($canSeeProfit) {
+                $pa = $l->produit_id
+                    ? ($prixAchatByProduitId[(int) $l->produit_id] ?? 0.0)
+                    : ($prixAchatByNom[mb_strtolower(trim((string) $l->libelle), 'UTF-8')] ?? 0.0);
+                $cout = round((float) $l->quantite_nette * $pa, 2);
+                $benefice = round($montant - $cout, 2);
+            }
             $details[] = [
                 'date' => $l->suivi?->date_suivi ? Carbon::parse($l->suivi->date_suivi)->format('Y-m-d') : '',
                 'source' => 'Suivi',
@@ -593,7 +754,9 @@ class PersonnelController extends Controller
                 'annulation' => (float) $l->annulation,
                 'quantite_nette' => (float) $l->quantite_nette,
                 'prix_unitaire' => (float) $l->prix_unitaire,
-                'montant' => (float) $l->montant,
+                'montant' => $montant,
+                'cout_achat' => $cout,
+                'benefice_net' => $benefice,
                 'livreur_nom' => $l->livreur_nom ?: '—',
                 'client_nom' => '—',
             ];
@@ -615,6 +778,21 @@ class PersonnelController extends Controller
             ->orderByDesc('date_vente')
             ->get();
 
+        if ($canSeeProfit && $ventesPos->isNotEmpty()) {
+            foreach (array_chunk($ventesPos->pluck('id')->all(), 1000) as $chunk) {
+                Inventaire::where('boutique_id', $boutiqueId)
+                    ->whereIn('vente_id', $chunk)
+                    ->where('type', 'retrait')
+                    ->whereNotNull('produit_id')
+                    ->get(['vente_id', 'produit_id', 'prix_achat'])
+                    ->each(function ($inv) use (&$prixHistoriques) {
+                        if ($inv->prix_achat !== null) {
+                            $prixHistoriques[$inv->vente_id . ':' . $inv->produit_id] = (float) $inv->prix_achat;
+                        }
+                    });
+            }
+        }
+
         foreach ($ventesPos as $v) {
             $dateStr = $v->date_vente ? Carbon::parse($v->date_vente)->format('Y-m-d') : '';
             $clientNom = $v->client?->nom ?: ($v->client_nom ?: 'Client de passage');
@@ -623,6 +801,18 @@ class PersonnelController extends Controller
                 $pu = (float) ($d->prix_unitaire ?? $d->prix_vendu ?? 0);
                 $remLine = (float) ($d->remise ?? 0);
                 $montant = (float) ($d->montant_total ?? max(0, round($qte * $pu - $remLine, 2)));
+                $cout = null;
+                $benefice = null;
+                if ($canSeeProfit) {
+                    $facteur = max(0.001, (float) ($d->quantite_conditionnement ?: 1));
+                    $qteBase = round($qte * $facteur, 3);
+                    $paBase = $d->produit_id === null
+                        ? (float) ($d->prix_achat_unitaire ?? 0)
+                        : ($prixHistoriques[$v->id . ':' . $d->produit_id]
+                            ?? (float) ($stocksPrixAchat[$d->produit_id] ?? 0));
+                    $cout = round($qteBase * $paBase, 2);
+                    $benefice = round($montant - $cout, 2);
+                }
                 $details[] = [
                     'date' => $dateStr,
                     'source' => 'Caisse',
@@ -633,6 +823,8 @@ class PersonnelController extends Controller
                     'quantite_nette' => $qte,
                     'prix_unitaire' => $pu,
                     'montant' => $montant,
+                    'cout_achat' => $cout,
+                    'benefice_net' => $benefice,
                     'livreur_nom' => '—',
                     'client_nom' => $clientNom,
                 ];
