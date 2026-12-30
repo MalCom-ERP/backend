@@ -106,8 +106,24 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
         Route::get('recentvente', [VenteController::class, 'recentVente']);
         Route::get('topvente', [VenteController::class, 'topVente']);
         Route::get('topvente/{limit}', [VenteController::class, 'topVenteByLimit']);
+        Route::get('historique/vendeurs', [VenteController::class, 'historiqueVendeurs']);
         Route::get('historique', [VenteController::class, 'historiqueVente']);
         Route::get('historique/{id}', [VenteController::class, 'historiqueVenteSelected']);
+
+        // Personnel & Tableau de suivi des articles et livraisons (sans impact stock)
+        Route::get('personnels/performances', [App\Http\Controllers\PersonnelController::class, 'performances']);
+        Route::get('personnels', [App\Http\Controllers\PersonnelController::class, 'index']);
+        Route::post('personnels', [App\Http\Controllers\PersonnelController::class, 'store']);
+        Route::put('personnels/{id}', [App\Http\Controllers\PersonnelController::class, 'update'])->whereNumber('id');
+        Route::patch('personnels/{id}/toggle-status', [App\Http\Controllers\PersonnelController::class, 'toggleStatus'])->whereNumber('id');
+        Route::get('personnels/{id}/details-ventes', [App\Http\Controllers\PersonnelController::class, 'detailsVentes'])->whereNumber('id');
+        Route::delete('personnels/{id}', [App\Http\Controllers\PersonnelController::class, 'destroy'])->whereNumber('id')->middleware('role:admin,gestionnaire');
+
+        Route::get('suivi-livraisons', [App\Http\Controllers\PersonnelController::class, 'suiviIndex']);
+        Route::post('suivi-livraisons', [App\Http\Controllers\PersonnelController::class, 'suiviStore']);
+        Route::get('suivi-livraisons/{id}', [App\Http\Controllers\PersonnelController::class, 'suiviShow'])->whereNumber('id');
+        Route::put('suivi-livraisons/{id}', [App\Http\Controllers\PersonnelController::class, 'suiviUpdate'])->whereNumber('id');
+        Route::delete('suivi-livraisons/{id}', [App\Http\Controllers\PersonnelController::class, 'suiviDestroy'])->whereNumber('id');
         // Years (Annees)
         Route::get('anneeVente', [AnneeController::class, 'index']);
         Route::post('anneeVente', [AnneeController::class, 'store']);

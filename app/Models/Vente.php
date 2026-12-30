@@ -45,6 +45,11 @@ class Vente extends Model
         return $this->belongsTo(User::class);
     }
 
+    public function personnel()
+    {
+        return $this->belongsTo(Personnel::class, 'personnel_id');
+    }
+
     // On definit la relation entre les ventes et la detailVente:
     public function detailVentes()
     {

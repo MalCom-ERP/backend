@@ -818,11 +818,14 @@ class VenteController extends Controller
         $endDate = trim((string) $request->input('end_date', ''));
         $annee = trim((string) $request->input('annee', ''));
         $search = trim((string) $request->input('search', ''));
+        $vendeurFilter = trim((string) $request->input('vendeur_id', ''));
+        $moyenFilter = strtolower(trim((string) $request->input('moyen_paiement', '')));
         $includeVolee = $request->boolean('include_volee', false);
 
         $query = Vente::with([
             'detailVentes.produit',
             'user',
+            'personnel',
             'client',
             'bonEnlevement.entrepot',
         ])->where('boutique_id', $boutiqueId);
@@ -839,6 +842,58 @@ class VenteController extends Controller
             $query->where('statut', 'proforma');
         } else {
             $query->whereIn('statut', ['validee', 'payee', 'credit']);
+        }
+
+        if ($vendeurFilter !== '') {
+            if (str_starts_with($vendeurFilter, 'user:')) {
+                $uid = (int) substr($vendeurFilter, 5);
+                if ($uid > 0) {
+                    $query->where('user_id', $uid);
+                }
+            } elseif (str_starts_with($vendeurFilter, 'personnel:')) {
+                $pid = (int) substr($vendeurFilter, 10);
+                if ($pid > 0) {
+                    $pers = \App\Models\Personnel::where('boutique_id', $boutiqueId)->find($pid);
+                    $query->where(function ($vq) use ($pid, $pers) {
+                        $vq->where('personnel_id', $pid);
+                        if ($pers && $pers->user_id) {
+                            $vq->orWhere(function ($q2) use ($pers) {
+                                $q2->whereNull('personnel_id')->where('user_id', $pers->user_id);
+                            });
+                        }
+                    });
+                }
+            } elseif (ctype_digit($vendeurFilter)) {
+                $query->where('user_id', (int) $vendeurFilter);
+            }
+        }
+
+        if ($moyenFilter !== '') {
+            if ($moyenFilter === 'credit') {
+                $query->where(function ($mq) {
+                    $mq->where('statut', 'credit')
+                        ->orWhere('type_paiement', 'credit')
+                        ->orWhere('moyen_paiement', 'credit')
+                        ->orWhere('details_paiement->credit', '>', 0);
+                });
+            } elseif ($moyenFilter === 'especes') {
+                $query->where(function ($mq) {
+                    $mq->whereIn('moyen_paiement', ['especes', 'espece', 'cash', 'contant', 'comptant'])
+                        ->orWhere(function ($sub) {
+                            $sub->whereNull('moyen_paiement')
+                                ->where('statut', '!=', 'credit')
+                                ->where('type_paiement', '!=', 'credit');
+                        })
+                        ->orWhere('details_paiement->especes', '>', 0);
+                });
+            } elseif ($moyenFilter === 'mixte') {
+                $query->where('moyen_paiement', 'mixte');
+            } else {
+                $query->where(function ($mq) use ($moyenFilter) {
+                    $mq->where('moyen_paiement', $moyenFilter)
+                        ->orWhere("details_paiement->{$moyenFilter}", '>', 0);
+                });
+            }
         }
 
         if ($startDate !== '' && preg_match('/^\d{4}-\d{2}-\d{2}/', $startDate)) {
@@ -972,8 +1027,40 @@ class VenteController extends Controller
             $montantFacture += $total;
             $montantAcquis += $acq;
 
-            $mode = trim((string) ($v->moyen_paiement ?: ($estCredit ? 'Crédit' : 'Espèces')));
-            $parMoyen[$mode] = ($parMoyen[$mode] ?? 0) + $acq;
+            $rawMode = strtolower(trim((string) ($v->moyen_paiement ?: ($estCredit ? 'credit' : 'especes'))));
+            $details = is_array($v->details_paiement) ? $v->details_paiement : [];
+            if ($rawMode === 'mixte' && !empty($details)) {
+                foreach ($details as $mk => $mv) {
+                    $amt = (float) $mv;
+                    if ($amt > 0) {
+                        $label = match (strtolower((string) $mk)) {
+                            'especes', 'espece', 'cash', 'contant', 'comptant' => 'Espèces',
+                            'wave' => 'Wave',
+                            'orange_money' => 'Orange Money',
+                            'moov_money' => 'Moov Money',
+                            'carte' => 'Carte Bancaire',
+                            'virement' => 'Virement',
+                            'cheque' => 'Chèque',
+                            'credit' => 'Crédit',
+                            default => ucfirst(str_replace('_', ' ', (string) $mk)),
+                        };
+                        $parMoyen[$label] = ($parMoyen[$label] ?? 0) + $amt;
+                    }
+                }
+            } else {
+                $label = match ($rawMode) {
+                    'especes', 'espece', 'cash', 'contant', 'comptant' => 'Espèces',
+                    'wave' => 'Wave',
+                    'orange_money' => 'Orange Money',
+                    'moov_money' => 'Moov Money',
+                    'carte' => 'Carte Bancaire',
+                    'virement' => 'Virement',
+                    'cheque' => 'Chèque',
+                    'credit' => 'Crédit',
+                    default => ucfirst(str_replace('_', ' ', $rawMode)),
+                };
+                $parMoyen[$label] = ($parMoyen[$label] ?? 0) + ($rawMode === 'credit' ? $total : $acq);
+            }
 
             if ($canSeeProfit) {
                 $cout = (float) ($v->cout_achat_total ?? 0);
@@ -1000,6 +1087,70 @@ class VenteController extends Controller
             'taux_marge' => $canSeeProfit ? $tauxMarge : null,
             'par_moyen_paiement' => $parMoyen,
         ];
+    }
+
+    /**
+     * Liste des vendeurs (comptes utilisateurs ayant vendu + personnel vendeur) pour le filtre de l'historique.
+     */
+    public function historiqueVendeurs(Request $request)
+    {
+        $boutiqueId = (int) $this->getBoutiqueId();
+        $result = [];
+        $linkedUserIds = [];
+
+        $personnels = \App\Models\Personnel::where('boutique_id', $boutiqueId)
+            ->orderByDesc('actif')
+            ->orderBy('nom')
+            ->get(['id', 'nom', 'fonction', 'user_id', 'actif']);
+
+        foreach ($personnels as $p) {
+            if ($p->user_id) {
+                $linkedUserIds[] = (int) $p->user_id;
+            }
+            if (in_array($p->fonction, ['vendeur', 'vendeur_livreur', 'caissier', 'autre'], true)) {
+                $result[] = [
+                    'key' => 'personnel:' . $p->id,
+                    'id' => $p->id,
+                    'type' => 'personnel',
+                    'nom' => $p->nom,
+                    'fonction' => $p->fonction,
+                    'user_id' => $p->user_id,
+                    'actif' => (bool) $p->actif,
+                ];
+            }
+        }
+
+        $saleUserIds = Vente::where('boutique_id', $boutiqueId)
+            ->whereNotNull('user_id')
+            ->distinct()
+            ->pluck('user_id')
+            ->all();
+
+        $shopUsers = \App\Models\User::where(function ($q) use ($boutiqueId, $saleUserIds) {
+            $q->where('boutique_id', $boutiqueId);
+            if (!empty($saleUserIds)) {
+                $q->orWhereIn('id', $saleUserIds);
+            }
+        })
+            ->orderBy('name')
+            ->get(['id', 'name', 'role']);
+
+        foreach ($shopUsers as $u) {
+            if (in_array((int) $u->id, $linkedUserIds, true)) {
+                continue;
+            }
+            $result[] = [
+                'key' => 'user:' . $u->id,
+                'id' => $u->id,
+                'type' => 'user',
+                'nom' => $u->name,
+                'fonction' => $u->role,
+                'user_id' => $u->id,
+                'actif' => true,
+            ];
+        }
+
+        return response()->json($result, 200);
     }
 
     public function getProformas(Request $request)

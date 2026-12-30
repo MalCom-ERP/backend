@@ -31,7 +31,7 @@ class PdfController extends Controller
     public function generatePdf(Request $request)
     {
         $request->validate([
-            'type' => 'required|in:facture,bordereau,bon_enlevement,bon_commande_achat,proforma,recu_credit,releve_client,inventaire,rapport_journalier,rapport_hebdomadaire,historique_ventes,ticket_z,journal,grand_livre,balance,compte_resultat,bilan',
+            'type' => 'required|in:facture,bordereau,bon_enlevement,bon_commande_achat,proforma,recu_credit,releve_client,inventaire,rapport_journalier,rapport_hebdomadaire,historique_ventes,ticket_z,suivi_livraison,bilan_personnel,journal,grand_livre,balance,compte_resultat,bilan',
             'id' => 'nullable|integer',
             'boutique_id' => 'nullable|integer',
             'start_date' => 'nullable|date',
@@ -41,6 +41,12 @@ class PdfController extends Controller
             'status' => 'nullable|string|max:30',
             'annee' => 'nullable|integer',
             'search' => 'nullable|string|max:120',
+            'vendeur_id' => 'nullable|string|max:40',
+            'livreur_id' => 'nullable|integer',
+            'moyen_paiement' => 'nullable|string|max:40',
+            'fonction' => 'nullable|string|max:40',
+            'blank' => 'nullable|boolean',
+            'all' => 'nullable|boolean',
             'produit_id' => 'nullable|integer',
             'journal_id' => 'nullable|integer',
             'compte_id' => 'nullable|integer',
@@ -70,6 +76,8 @@ class PdfController extends Controller
                 'rapport_hebdomadaire' => 'pdf.rapport_hebdomadaire',
                 'historique_ventes' => 'pdf.historique_ventes',
                 'ticket_z' => 'pdf.ticket_z',
+                'suivi_livraison' => 'pdf.suivi_livraison',
+                'bilan_personnel' => 'pdf.bilan_personnel',
                 'journal' => 'pdf.compta.journal',
                 'grand_livre' => 'pdf.compta.grand_livre',
                 'balance' => 'pdf.compta.balance',
@@ -79,7 +87,7 @@ class PdfController extends Controller
 
             // Configure PDF options
             $orientation = match($type) {
-                'inventaire', 'journal', 'grand_livre', 'balance', 'bilan' => 'landscape',
+                'inventaire', 'suivi_livraison', 'bilan_personnel', 'journal', 'grand_livre', 'balance', 'bilan' => 'landscape',
                 default => 'portrait'
             };
             $paper = $this->resolvePaperSize($type, $data['boutique'] ?? null);
@@ -131,6 +139,8 @@ class PdfController extends Controller
                 'rapport_hebdomadaire' => 'pdf.rapport_hebdomadaire',
                 'historique_ventes' => 'pdf.historique_ventes',
                 'ticket_z' => 'pdf.ticket_z',
+                'suivi_livraison' => 'pdf.suivi_livraison',
+                'bilan_personnel' => 'pdf.bilan_personnel',
                 'journal' => 'pdf.compta.journal',
                 'grand_livre' => 'pdf.compta.grand_livre',
                 'balance' => 'pdf.compta.balance',
@@ -139,7 +149,7 @@ class PdfController extends Controller
             };
 
             $orientation = match($type) {
-                'inventaire', 'journal', 'grand_livre', 'balance', 'bilan' => 'landscape',
+                'inventaire', 'suivi_livraison', 'bilan_personnel', 'journal', 'grand_livre', 'balance', 'bilan' => 'landscape',
                 default => 'portrait'
             };
             $paper = $this->resolvePaperSize($type, $data['boutique'] ?? null);
@@ -175,7 +185,7 @@ class PdfController extends Controller
     public function samplePdf(Request $request)
     {
         $request->validate([
-            'type' => 'nullable|in:facture,proforma,bordereau,recu_credit,bon_enlevement,bon_commande_achat,rapport_journalier,historique_ventes,balance',
+            'type' => 'nullable|in:facture,proforma,bordereau,recu_credit,bon_enlevement,bon_commande_achat,rapport_journalier,historique_ventes,suivi_livraison,bilan_personnel,balance',
             'modele' => 'nullable|string|max:40',
             'boutique_id' => 'nullable|integer',
             'config_override' => 'nullable|array',
@@ -210,11 +220,13 @@ class PdfController extends Controller
             'bon_commande_achat' => 'pdf.bon_commande_achat',
             'rapport_journalier' => 'pdf.rapport_journalier',
             'historique_ventes' => 'pdf.historique_ventes',
+            'suivi_livraison' => 'pdf.suivi_livraison',
+            'bilan_personnel' => 'pdf.bilan_personnel',
             'balance' => 'pdf.compta.balance',
             default => 'pdf.facture',
         };
 
-        $orientation = $type === 'balance' ? 'landscape' : 'portrait';
+        $orientation = in_array($type, ['balance', 'suivi_livraison', 'bilan_personnel'], true) ? 'landscape' : 'portrait';
         $paper = $this->resolvePaperSize($type, $data['boutique'] ?? $boutique);
         $data['paperSize'] = is_string($paper) ? strtoupper($paper) : 'A4';
 
@@ -422,6 +434,16 @@ class PdfController extends Controller
                 'filters' => ['start_date' => null, 'end_date' => null],
                 'date' => now(),
             ];
+        }
+
+        if ($type === 'suivi_livraison') {
+            return ['boutique' => $boutique, 'suivi' => null, 'isBlank' => true, 'date' => now()];
+        }
+
+        if ($type === 'bilan_personnel') {
+            $persCtrl = app(PersonnelController::class);
+            $perf = $persCtrl->computePerformancesData((int) $boutique->id, request());
+            return array_merge($perf, ['boutique' => $boutique, 'date' => now()]);
         }
 
         if ($type === 'historique_ventes') {
@@ -708,6 +730,29 @@ class PdfController extends Controller
                 $data['boutique'] = $activeBoutique;
                 return $data;
 
+            case 'suivi_livraison':
+                $isBlank = request()->boolean('blank', false) || !($id && $id > 0);
+                $suivi = null;
+                if (!$isBlank) {
+                    $suivi = \App\Models\SuiviLivraison::with(['lignes.vendeur:id,nom,fonction', 'lignes.livreur:id,nom,fonction', 'user:id,name'])
+                        ->where('boutique_id', $boutiqueId)
+                        ->findOrFail($id);
+                }
+                return [
+                    'boutique' => $activeBoutique,
+                    'suivi' => $suivi,
+                    'isBlank' => $isBlank,
+                    'date' => now(),
+                ];
+
+            case 'bilan_personnel':
+                $persCtrl = app(PersonnelController::class);
+                $perf = $persCtrl->computePerformancesData((int) $activeBoutique->id, request());
+                return array_merge($perf, [
+                    'boutique' => $activeBoutique,
+                    'date' => now(),
+                ]);
+
             case 'historique_ventes':
             case 'ticket_z':
                 $boutique = $activeBoutique;
@@ -718,6 +763,17 @@ class PdfController extends Controller
                 $canSeeProfit = $authUser ? $authUser->isAdminRole() : false;
                 $ventes = $venteCtrl->fetchFilteredHistorique((int) $boutique->id, $req, $canSeeProfit);
                 $summary = $venteCtrl->summarizeHistorique($ventes, $canSeeProfit);
+                $vendeurLabel = null;
+                $vf = trim((string) $req->input('vendeur_id', ''));
+                if ($vf !== '') {
+                    if (str_starts_with($vf, 'personnel:')) {
+                        $vendeurLabel = \App\Models\Personnel::where('boutique_id', $boutique->id)->where('id', (int) substr($vf, 10))->value('nom');
+                    } elseif (str_starts_with($vf, 'user:')) {
+                        $vendeurLabel = \App\Models\User::where('id', (int) substr($vf, 5))->value('name');
+                    } elseif (ctype_digit($vf)) {
+                        $vendeurLabel = \App\Models\User::where('id', (int) $vf)->value('name');
+                    }
+                }
 
                 return [
                     'boutique' => $boutique,
@@ -730,6 +786,8 @@ class PdfController extends Controller
                         'status' => $req->input('status') ?: null,
                         'annee' => $req->input('annee') ?: null,
                         'search' => $req->input('search') ?: null,
+                        'vendeur_label' => $vendeurLabel,
+                        'moyen_paiement' => $req->input('moyen_paiement') ?: null,
                     ],
                     'date' => now(),
                 ];
