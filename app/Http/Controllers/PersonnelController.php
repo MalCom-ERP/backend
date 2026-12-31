@@ -831,9 +831,68 @@ class PersonnelController extends Controller
             }
         }
 
-        usort($details, fn ($a, $b) => strcmp($b['date'], $a['date']) ?: strcmp($b['reference'], $a['reference']));
+        // Regroupe les articles identiques vendus à la même date (même source & prix unitaire)
+        $grouped = [];
+        foreach ($details as $row) {
+            $normalizedLabel = mb_strtolower(preg_replace('/\s+/u', ' ', trim((string) ($row['libelle'] ?? ''))), 'UTF-8');
+            $priceKey = number_format((float) ($row['prix_unitaire'] ?? 0), 2, '.', '');
+            $key = ($row['date'] ?? '') . '|' . ($row['source'] ?? '') . '|' . $normalizedLabel . '|' . $priceKey;
 
-        return $details;
+            if (!isset($grouped[$key])) {
+                $grouped[$key] = [
+                    'date' => $row['date'],
+                    'source' => $row['source'],
+                    'reference' => $row['reference'],
+                    'libelle' => $row['libelle'],
+                    'quantite' => round((float) $row['quantite'], 3),
+                    'annulation' => round((float) $row['annulation'], 3),
+                    'quantite_nette' => round((float) $row['quantite_nette'], 3),
+                    'prix_unitaire' => (float) $row['prix_unitaire'],
+                    'montant' => round((float) $row['montant'], 2),
+                    'cout_achat' => $row['cout_achat'] !== null ? round((float) $row['cout_achat'], 2) : null,
+                    'benefice_net' => $row['benefice_net'] !== null ? round((float) $row['benefice_net'], 2) : null,
+                    'livreur_nom' => $row['livreur_nom'],
+                    'client_nom' => $row['client_nom'],
+                    '_refs' => ($row['reference'] && !in_array($row['reference'], ['-', '—'], true)) ? [$row['reference']] : [],
+                    '_livreurs' => ($row['livreur_nom'] && !in_array($row['livreur_nom'], ['-', '—'], true)) ? [$row['livreur_nom']] : [],
+                    '_clients' => ($row['client_nom'] && !in_array($row['client_nom'], ['-', '—'], true)) ? [$row['client_nom']] : [],
+                ];
+            } else {
+                $grouped[$key]['quantite'] = round($grouped[$key]['quantite'] + (float) $row['quantite'], 3);
+                $grouped[$key]['annulation'] = round($grouped[$key]['annulation'] + (float) $row['annulation'], 3);
+                $grouped[$key]['quantite_nette'] = round($grouped[$key]['quantite_nette'] + (float) $row['quantite_nette'], 3);
+                $grouped[$key]['montant'] = round($grouped[$key]['montant'] + (float) $row['montant'], 2);
+
+                if ($row['cout_achat'] !== null && $grouped[$key]['cout_achat'] !== null) {
+                    $grouped[$key]['cout_achat'] = round($grouped[$key]['cout_achat'] + (float) $row['cout_achat'], 2);
+                }
+                if ($row['benefice_net'] !== null && $grouped[$key]['benefice_net'] !== null) {
+                    $grouped[$key]['benefice_net'] = round($grouped[$key]['benefice_net'] + (float) $row['benefice_net'], 2);
+                }
+
+                if ($row['reference'] && !in_array($row['reference'], ['-', '—'], true) && !in_array($row['reference'], $grouped[$key]['_refs'], true)) {
+                    $grouped[$key]['_refs'][] = $row['reference'];
+                }
+                if ($row['livreur_nom'] && !in_array($row['livreur_nom'], ['-', '—'], true) && !in_array($row['livreur_nom'], $grouped[$key]['_livreurs'], true)) {
+                    $grouped[$key]['_livreurs'][] = $row['livreur_nom'];
+                }
+                if ($row['client_nom'] && !in_array($row['client_nom'], ['-', '—'], true) && !in_array($row['client_nom'], $grouped[$key]['_clients'], true)) {
+                    $grouped[$key]['_clients'][] = $row['client_nom'];
+                }
+            }
+        }
+
+        $consolidated = array_values(array_map(function ($g) {
+            $g['reference'] = !empty($g['_refs']) ? implode(', ', $g['_refs']) : '—';
+            $g['livreur_nom'] = !empty($g['_livreurs']) ? implode(', ', $g['_livreurs']) : '—';
+            $g['client_nom'] = !empty($g['_clients']) ? implode(', ', $g['_clients']) : '—';
+            unset($g['_refs'], $g['_livreurs'], $g['_clients']);
+            return $g;
+        }, $grouped));
+
+        usort($consolidated, fn ($a, $b) => strcmp($b['date'], $a['date']) ?: ($b['montant'] <=> $a['montant']) ?: strcasecmp($a['libelle'], $b['libelle']));
+
+        return $consolidated;
     }
 
     private function resolvePeriodBounds(Request $request): array

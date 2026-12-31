@@ -2,7 +2,7 @@
 
 @section('title', 'Bilan des Ventes & Paie du Personnel')
 @section('orientation', 'landscape')
-@section('page_margin', '9mm 11mm 18mm 11mm')
+@section('page_margin', '9mm 11mm 23mm 11mm')
 
 @section('fixed_footer')
     @include('pdf.partials.footer', [
