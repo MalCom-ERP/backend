@@ -65,6 +65,7 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
         Route::get('produits/trashed', [ProduitController::class, 'trashed']);
         Route::post('produits/{id}/restore', [ProduitController::class, 'restore'])->middleware('role:admin');
         Route::get('produits/editProd/{produit}', [ProduitController::class, 'editProd']);
+        Route::get('produits/search', [ProduitController::class, 'search']);
         Route::get('produits/stock-inter-filiales/recherche', [ProduitController::class, 'searchStockInterFiliales']);
         Route::get('produits/{id}/disponibilites-filiales', [ProduitController::class, 'disponibilitesFiliales']);
         Route::post('produits/{produit}', [ProduitController::class, 'update'])->middleware('role:admin');
@@ -105,8 +106,24 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
         Route::get('recentvente', [VenteController::class, 'recentVente']);
         Route::get('topvente', [VenteController::class, 'topVente']);
         Route::get('topvente/{limit}', [VenteController::class, 'topVenteByLimit']);
+        Route::get('historique/vendeurs', [VenteController::class, 'historiqueVendeurs']);
         Route::get('historique', [VenteController::class, 'historiqueVente']);
         Route::get('historique/{id}', [VenteController::class, 'historiqueVenteSelected']);
+
+        // Personnel & Tableau de suivi des articles et livraisons (sans impact stock)
+        Route::get('personnels/performances', [App\Http\Controllers\PersonnelController::class, 'performances']);
+        Route::get('personnels', [App\Http\Controllers\PersonnelController::class, 'index']);
+        Route::post('personnels', [App\Http\Controllers\PersonnelController::class, 'store']);
+        Route::put('personnels/{id}', [App\Http\Controllers\PersonnelController::class, 'update'])->whereNumber('id');
+        Route::patch('personnels/{id}/toggle-status', [App\Http\Controllers\PersonnelController::class, 'toggleStatus'])->whereNumber('id');
+        Route::get('personnels/{id}/details-ventes', [App\Http\Controllers\PersonnelController::class, 'detailsVentes'])->whereNumber('id');
+        Route::delete('personnels/{id}', [App\Http\Controllers\PersonnelController::class, 'destroy'])->whereNumber('id')->middleware('role:admin,gestionnaire');
+
+        Route::get('suivi-livraisons', [App\Http\Controllers\PersonnelController::class, 'suiviIndex']);
+        Route::post('suivi-livraisons', [App\Http\Controllers\PersonnelController::class, 'suiviStore']);
+        Route::get('suivi-livraisons/{id}', [App\Http\Controllers\PersonnelController::class, 'suiviShow'])->whereNumber('id');
+        Route::put('suivi-livraisons/{id}', [App\Http\Controllers\PersonnelController::class, 'suiviUpdate'])->whereNumber('id');
+        Route::delete('suivi-livraisons/{id}', [App\Http\Controllers\PersonnelController::class, 'suiviDestroy'])->whereNumber('id');
         // Years (Annees)
         Route::get('anneeVente', [AnneeController::class, 'index']);
         Route::post('anneeVente', [AnneeController::class, 'store']);
@@ -120,6 +137,10 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
         Route::put('facturations/configuration', [FactureController::class, 'updateConfiguration']);
         Route::get('pos-preferences', [FactureController::class, 'getPosPreferences']);
         Route::put('pos-preferences', [FactureController::class, 'updatePosPreferences']);
+        Route::get('ui-theme', [FactureController::class, 'getUiTheme']);
+        Route::put('ui-theme', [FactureController::class, 'updateUiTheme']);
+        Route::get('audit-logs', [\App\Http\Controllers\AuditLogController::class, 'index']);
+        Route::get('hardware/devices', [\App\Http\Controllers\HardwareController::class, 'devices']);
         Route::get('facturations/{annee?}', [FactureController::class, 'index']);
         Route::get('facture/{id}', [FactureController::class, 'detailFacture']);
 

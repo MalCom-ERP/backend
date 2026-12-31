@@ -72,6 +72,12 @@ Route::middleware(['admin.noindex'])->group(function () {
             Route::post('/backups/google-drive/sync-now', [SuperAdminController::class, 'googleDriveSyncNow'])->name('admin.backups.gdrive.sync');
             Route::post('/backups/google-drive/disconnect', [SuperAdminController::class, 'googleDriveDisconnect'])->name('admin.backups.gdrive.disconnect');
 
+            // Trafic serveur temps réel & alertes Telegram (Style n8n)
+            Route::get('/monitoring', [SuperAdminController::class, 'monitoringIndex'])->name('admin.monitoring.index');
+            Route::get('/telemetry/live', [SuperAdminController::class, 'telemetryLive'])->name('admin.telemetry.live');
+            Route::post('/monitoring/telegram', [SuperAdminController::class, 'saveTelegramConfig'])->name('admin.monitoring.telegram.save');
+            Route::post('/monitoring/telegram/test', [SuperAdminController::class, 'testTelegramAlert'])->name('admin.monitoring.telegram.test');
+
             // Diagnostic système & journal d'erreurs Laravel
             Route::get('/diagnostics', [SuperAdminController::class, 'diagnosticsIndex'])->name('admin.diagnostics.index');
             Route::post('/diagnostics/clear-cache', [SuperAdminController::class, 'diagnosticsClearCache'])->name('admin.diagnostics.clear-cache');

@@ -18,12 +18,286 @@ use Illuminate\Support\Facades\Schema;
 
 class ProduitController extends Controller
 {
+    private function peremptionExpirySqlExpression(): string
+    {
+        $isSqlite = DB::connection()->getDriverName() === 'sqlite';
+        if ($isSqlite) {
+            return "date('now', '+' || COALESCE(produits.alerte_peremption_jours, 30) || ' day')";
+        }
+        return 'DATE_ADD(CURDATE(), INTERVAL COALESCE(produits.alerte_peremption_jours, 30) DAY)';
+    }
+
+    private function applyCatalogSearchFilter($query, string $term, bool $hasCodeBarre): void
+    {
+        $like = '%' . $term . '%';
+        $query->where(function ($q) use ($like, $hasCodeBarre) {
+            $q->where('produits.nom', 'like', $like)
+              ->orWhere('produits.reference', 'like', $like)
+              ->orWhere('produits.numero_lot', 'like', $like)
+              ->orWhere('stocks.emplacement', 'like', $like)
+              ->orWhere('categories.nom', 'like', $like);
+            if ($hasCodeBarre) {
+                $q->orWhere('produits.code_barre', 'like', $like);
+            }
+        });
+    }
+
     /**
-     * Display a listing of the resource.
+     * Recherche rapide serveur et lookup exact code-barres/référence (compatible 10 000+ produits).
      */
-    public function index()
+    public function search(Request $request)
     {
         $boutique_id = $this->getBoutiqueId();
+        if (!$boutique_id) {
+            return response()->json($request->filled('exact_code') ? ['product' => null] : [], 200);
+        }
+
+        $hasCodeBarre = Schema::hasColumn('produits', 'code_barre');
+        $exactCode = trim((string) $request->query('exact_code', ''));
+
+        if ($exactCode !== '') {
+            $lowerCode = mb_strtolower($exactCode, 'UTF-8');
+            $found = Produit::query()
+                ->select('produits.*')
+                ->join('stocks', function ($join) use ($boutique_id) {
+                    $join->on('stocks.produit_id', '=', 'produits.id')
+                         ->where('stocks.boutique_id', '=', $boutique_id);
+                })
+                ->whereNull('produits.deleted_at')
+                ->where(function ($q) use ($lowerCode, $hasCodeBarre) {
+                    $q->whereRaw('LOWER(TRIM(produits.reference)) = ?', [$lowerCode]);
+                    if ($hasCodeBarre) {
+                        $q->orWhereRaw('LOWER(TRIM(produits.code_barre)) = ?', [$lowerCode]);
+                    }
+                })
+                ->with(['categorie', 'stock' => function ($query) use ($boutique_id) {
+                    $query->where('boutique_id', $boutique_id);
+                }])
+                ->first();
+
+            return response()->json(['product' => $found], 200);
+        }
+
+        $term = trim((string) $request->query('q', ''));
+        $limit = max(1, min(50, (int) $request->query('limit', 20)));
+        $inStock = $request->boolean('in_stock');
+        $categorieId = $request->query('categorie_id');
+
+        $query = Produit::query()
+            ->select('produits.*')
+            ->join('stocks', function ($join) use ($boutique_id) {
+                $join->on('stocks.produit_id', '=', 'produits.id')
+                     ->where('stocks.boutique_id', '=', $boutique_id);
+            })
+            ->whereNull('produits.deleted_at')
+            ->with(['categorie', 'stock' => function ($q) use ($boutique_id) {
+                $q->where('boutique_id', $boutique_id);
+            }]);
+
+        if ($inStock) {
+            $query->where('stocks.quantite', '>', 0);
+        }
+
+        if ($categorieId !== null && $categorieId !== '' && is_numeric($categorieId)) {
+            $query->where('produits.categorie_id', (int) $categorieId);
+        }
+
+        if ($term !== '') {
+            $query->leftJoin('categories', 'categories.id', '=', 'produits.categorie_id');
+            $this->applyCatalogSearchFilter($query, $term, $hasCodeBarre);
+
+            $lowerTerm = mb_strtolower($term, 'UTF-8');
+            $prefixLike = $lowerTerm . '%';
+            if ($hasCodeBarre) {
+                $query->orderByRaw(
+                    'CASE WHEN LOWER(TRIM(produits.reference)) = ? OR LOWER(TRIM(produits.code_barre)) = ? THEN 0 WHEN LOWER(produits.nom) LIKE ? THEN 1 ELSE 2 END',
+                    [$lowerTerm, $lowerTerm, $prefixLike]
+                );
+            } else {
+                $query->orderByRaw(
+                    'CASE WHEN LOWER(TRIM(produits.reference)) = ? THEN 0 WHEN LOWER(produits.nom) LIKE ? THEN 1 ELSE 2 END',
+                    [$lowerTerm, $prefixLike]
+                );
+            }
+        }
+
+        $results = $query->orderBy('produits.nom', 'asc')->limit($limit)->get();
+        return response()->json($results, 200);
+    }
+
+    /**
+     * Display a listing of the resource.
+     * Supporte :
+     * - mode paginé opt-in (?paginate=1 ou ?page=X)
+     * - mode sync hors-ligne par lots (?sync_page=X&per_page=500)
+     * - mode tableau legacy (sans paramètre)
+     */
+    public function index(Request $request)
+    {
+        $boutique_id = $this->getBoutiqueId();
+
+        // 1. Mode sync hors-ligne par lots
+        if ($request->has('sync_page')) {
+            $syncPage = max(1, (int) $request->query('sync_page', 1));
+            $perPage = max(50, min(1000, (int) $request->query('per_page', 500)));
+            $updatedSince = $request->query('updated_since');
+
+            $baseQuery = Produit::query()
+                ->select('produits.*')
+                ->join('stocks', function ($join) use ($boutique_id) {
+                    $join->on('stocks.produit_id', '=', 'produits.id')
+                         ->where('stocks.boutique_id', '=', $boutique_id);
+                })
+                ->whereNull('produits.deleted_at');
+
+            if ($updatedSince) {
+                $baseQuery->where(function ($q) use ($updatedSince) {
+                    $q->where('produits.updated_at', '>=', $updatedSince)
+                      ->orWhere('stocks.updated_at', '>=', $updatedSince);
+                });
+            }
+
+            $total = (clone $baseQuery)->count();
+            $lastPage = max(1, (int) ceil($total / $perPage));
+            $items = $baseQuery
+                ->with(['categorie', 'stock' => function ($query) use ($boutique_id) {
+                    $query->where('boutique_id', $boutique_id);
+                }])
+                ->orderBy('produits.id', 'desc')
+                ->forPage($syncPage, $perPage)
+                ->get();
+
+            return response()->json([
+                'data' => $items,
+                'meta' => [
+                    'current_page' => $syncPage,
+                    'per_page' => $perPage,
+                    'total' => $total,
+                    'last_page' => $lastPage,
+                    'has_more' => $syncPage < $lastPage,
+                    'server_time' => now()->toIso8601String(),
+                ],
+            ], 200);
+        }
+
+        // 2. Mode paginé opt-in (catalogue 10 000+ produits)
+        if ($request->boolean('paginate') || $request->has('page')) {
+            $page = max(1, (int) $request->query('page', 1));
+            $perPage = max(1, min(100, (int) $request->query('per_page', 25)));
+            $search = trim((string) $request->query('search', ''));
+            $health = trim((string) $request->query('health', 'all'));
+            $categorieId = $request->query('categorie_id');
+            $inStock = $request->boolean('in_stock');
+            $sort = trim((string) $request->query('sort', 'id_desc'));
+            $hasCodeBarre = Schema::hasColumn('produits', 'code_barre');
+            $expiryExpr = $this->peremptionExpirySqlExpression();
+
+            $query = Produit::query()
+                ->select('produits.*')
+                ->join('stocks', function ($join) use ($boutique_id) {
+                    $join->on('stocks.produit_id', '=', 'produits.id')
+                         ->where('stocks.boutique_id', '=', $boutique_id);
+                })
+                ->whereNull('produits.deleted_at');
+
+            if ($search !== '') {
+                $query->leftJoin('categories', 'categories.id', '=', 'produits.categorie_id');
+                $this->applyCatalogSearchFilter($query, $search, $hasCodeBarre);
+            }
+
+            if ($categorieId !== null && $categorieId !== '' && is_numeric($categorieId)) {
+                $query->where('produits.categorie_id', (int) $categorieId);
+            }
+
+            if ($inStock) {
+                $query->where('stocks.quantite', '>', 0);
+            }
+
+            if ($health === 'rupture') {
+                $query->where('stocks.quantite', '<=', 0);
+            } elseif ($health === 'faible') {
+                $query->where('stocks.quantite', '>', 0)
+                      ->whereRaw('stocks.quantite <= COALESCE(stocks.seuil_alerte, 5)');
+            } elseif ($health === 'en_stock') {
+                $query->where('stocks.quantite', '>', 0);
+            } elseif ($health === 'peremption') {
+                $query->whereRaw("COALESCE(produits.date_peremption, stocks.date_peremption) IS NOT NULL AND COALESCE(produits.date_peremption, stocks.date_peremption) <= {$expiryExpr}");
+            }
+
+            $total = (clone $query)->count();
+            $lastPage = max(1, (int) ceil($total / $perPage));
+            if ($page > $lastPage) {
+                $page = $lastPage;
+            }
+
+            switch ($sort) {
+                case 'nom_asc':
+                    $query->orderBy('produits.nom', 'asc');
+                    break;
+                case 'stock_asc':
+                    $query->orderBy('stocks.quantite', 'asc')->orderBy('produits.id', 'desc');
+                    break;
+                case 'stock_desc':
+                    $query->orderBy('stocks.quantite', 'desc')->orderBy('produits.id', 'desc');
+                    break;
+                case 'prix_asc':
+                    $query->orderBy('stocks.prix_vente', 'asc')->orderBy('produits.id', 'desc');
+                    break;
+                case 'prix_desc':
+                    $query->orderBy('stocks.prix_vente', 'desc')->orderBy('produits.id', 'desc');
+                    break;
+                default:
+                    $query->orderBy('produits.id', 'desc');
+                    break;
+            }
+
+            $items = $query
+                ->with(['categorie', 'stock' => function ($q) use ($boutique_id) {
+                    $q->where('boutique_id', $boutique_id);
+                }])
+                ->forPage($page, $perPage)
+                ->get();
+
+            $counts = BoutiqueCacheService::remember(
+                $boutique_id,
+                'produits',
+                'health_counts',
+                20,
+                function () use ($boutique_id, $expiryExpr) {
+                    $row = DB::table('stocks')
+                        ->join('produits', 'produits.id', '=', 'stocks.produit_id')
+                        ->where('stocks.boutique_id', $boutique_id)
+                        ->whereNull('produits.deleted_at')
+                        ->selectRaw("
+                            COUNT(*) as total,
+                            SUM(CASE WHEN stocks.quantite <= 0 THEN 1 ELSE 0 END) as rupture,
+                            SUM(CASE WHEN stocks.quantite > 0 AND stocks.quantite <= COALESCE(stocks.seuil_alerte, 5) THEN 1 ELSE 0 END) as faible,
+                            SUM(CASE WHEN COALESCE(produits.date_peremption, stocks.date_peremption) IS NOT NULL AND COALESCE(produits.date_peremption, stocks.date_peremption) <= {$expiryExpr} THEN 1 ELSE 0 END) as peremption
+                        ")
+                        ->first();
+
+                    return [
+                        'total' => (int) ($row->total ?? 0),
+                        'rupture' => (int) ($row->rupture ?? 0),
+                        'faible' => (int) ($row->faible ?? 0),
+                        'peremption' => (int) ($row->peremption ?? 0),
+                    ];
+                }
+            );
+
+            return response()->json([
+                'data' => $items,
+                'meta' => [
+                    'current_page' => $page,
+                    'per_page' => $perPage,
+                    'total' => $total,
+                    'last_page' => $lastPage,
+                    'counts' => $counts,
+                ],
+            ], 200);
+        }
+
+        // 3. Mode tableau legacy (100% rétrocompatible, requête JOIN optimisée)
         $hostHash = md5((string) request()->getSchemeAndHttpHost());
 
         $produits = BoutiqueCacheService::remember(
@@ -32,13 +306,17 @@ class ProduitController extends Controller
             "index_{$hostHash}",
             60,
             function () use ($boutique_id) {
-                return Produit::with(['categorie', 'stock' => function ($query) use ($boutique_id) {
-                    $query->where('boutique_id', $boutique_id);
-                }])
-                    ->whereHas('stock', function ($query) use ($boutique_id) {
-                        $query->where('boutique_id', $boutique_id);
+                return Produit::query()
+                    ->select('produits.*')
+                    ->join('stocks', function ($join) use ($boutique_id) {
+                        $join->on('stocks.produit_id', '=', 'produits.id')
+                             ->where('stocks.boutique_id', '=', $boutique_id);
                     })
-                    ->orderBy('id', 'desc')
+                    ->whereNull('produits.deleted_at')
+                    ->with(['categorie', 'stock' => function ($query) use ($boutique_id) {
+                        $query->where('boutique_id', $boutique_id);
+                    }])
+                    ->orderBy('produits.id', 'desc')
                     ->get()
                     ->toArray();
             }
@@ -55,7 +333,7 @@ class ProduitController extends Controller
         //
     }
 
-    public function reapproIndex()
+    public function reapproIndex(Request $request)
     {
         /** @var \App\Models\User|null $user */
         $user = Auth::user();
@@ -65,17 +343,50 @@ class ProduitController extends Controller
             ], 403);
         }
 
-        // Pour la liste des produits a reapprovisionner:
+        // Pour la liste des produits a reapprovisionner (tri SQL sur stocks.quantite)
         $boutique_id = $this->getBoutiqueId();
-        $produits = Produit::with(['categorie', 'stock' => function ($query) use ($boutique_id) {
-            $query->where('boutique_id', $boutique_id);
-        }])
-            ->whereHas('stock', function ($query) use ($boutique_id) {
-                $query->where('boutique_id', $boutique_id);
-            })->get();
+        $query = Produit::query()
+            ->select('produits.*')
+            ->join('stocks', function ($join) use ($boutique_id) {
+                $join->on('stocks.produit_id', '=', 'produits.id')
+                     ->where('stocks.boutique_id', '=', $boutique_id);
+            })
+            ->whereNull('produits.deleted_at')
+            ->with(['categorie', 'stock' => function ($q) use ($boutique_id) {
+                $q->where('boutique_id', $boutique_id);
+            }]);
 
-        // Sort by quantity manually if needed or via query
-        $produits = $produits->sortBy(fn($p) => $p->stock ? $p->stock->quantite : 0)->values();
+        $search = trim((string) $request->query('search', ''));
+        if ($search !== '') {
+            $hasCodeBarre = Schema::hasColumn('produits', 'code_barre');
+            $query->leftJoin('categories', 'categories.id', '=', 'produits.categorie_id');
+            $this->applyCatalogSearchFilter($query, $search, $hasCodeBarre);
+        }
+
+        $query->orderBy('stocks.quantite', 'asc')->orderBy('produits.id', 'desc');
+
+        if ($request->boolean('paginate') || $request->has('page')) {
+            $page = max(1, (int) $request->query('page', 1));
+            $perPage = max(1, min(100, (int) $request->query('per_page', 25)));
+            $total = (clone $query)->count();
+            $lastPage = max(1, (int) ceil($total / $perPage));
+            if ($page > $lastPage) {
+                $page = $lastPage;
+            }
+            $items = $query->forPage($page, $perPage)->get();
+
+            return response()->json([
+                'data' => $items,
+                'meta' => [
+                    'current_page' => $page,
+                    'per_page' => $perPage,
+                    'total' => $total,
+                    'last_page' => $lastPage,
+                ],
+            ], 200);
+        }
+
+        $produits = $query->get();
 
         return response()->json($produits, 200);
     }
@@ -941,6 +1252,12 @@ class ProduitController extends Controller
         }]);
 
         BoutiqueCacheService::bump($boutique_id, ['produits', 'dashboard']);
+        \App\Services\AuditLogService::record('produits', 'create', "Produit ajouté : {$produit->libelle} ({$produit->reference})", [
+            'boutique_id' => (int) $boutique_id,
+            'entity_type' => 'Produit',
+            'entity_id' => $produit->id,
+            'new_values' => ['libelle' => $produit->libelle, 'reference' => $produit->reference],
+        ]);
 
         return response()->json($produit, 201);
     }
@@ -1103,7 +1420,20 @@ class ProduitController extends Controller
             }
         }
 
+        if (!$produit->wasChanged()) {
+            $produit->touch();
+        }
+
+        $produit->load(['categorie', 'stock' => function ($query) use ($boutique_id) {
+            $query->where('boutique_id', $boutique_id);
+        }]);
+
         BoutiqueCacheService::bump($boutique_id, ['produits', 'dashboard']);
+        \App\Services\AuditLogService::record('produits', 'update', "Produit modifié : {$produit->libelle} ({$produit->reference})", [
+            'boutique_id' => (int) $boutique_id,
+            'entity_type' => 'Produit',
+            'entity_id' => $produit->id,
+        ]);
 
         return response()->json(['message' => 'Produit modifié avec succès', 'produit' => $produit], 200);
     }

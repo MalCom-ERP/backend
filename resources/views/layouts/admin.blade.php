@@ -196,7 +196,288 @@
 
         .no-scrollbar::-webkit-scrollbar { display: none; }
         @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+        /* ---------- n8n Studio Canvas & Thème Sombre/Clair ---------- */
+        :root {
+            --n8n-bg: #f4f5f8;
+            --n8n-sidebar: #ffffff;
+            --n8n-dot: rgba(100, 116, 139, 0.22);
+            --n8n-surface: #ffffff;
+            --n8n-surface-2: #f8fafc;
+            --n8n-border: rgba(203, 213, 225, 0.9);
+            --n8n-text: #0f172a;
+            --n8n-muted: #64748b;
+            --n8n-accent: #ff6d5a;
+            --n8n-track: #e2e8f0;
+        }
+        html.n8n-dark {
+            --n8n-bg: #111319;
+            --n8n-sidebar: #151821;
+            --n8n-dot: rgba(148, 163, 184, 0.16);
+            --n8n-surface: #1b1e28;
+            --n8n-surface-2: #222633;
+            --n8n-border: #2e3446;
+            --n8n-text: #f1f5f9;
+            --n8n-muted: #94a3b8;
+            --n8n-accent: #ff6d5a;
+            --n8n-track: #2a3040;
+            color-scheme: dark;
+        }
+        #sidebar {
+            background: var(--n8n-sidebar) !important;
+            border-right: 1px solid var(--n8n-border) !important;
+            color: var(--n8n-text) !important;
+        }
+        #sidebar .n8n-sidebar-sep { border-color: var(--n8n-border) !important; }
+        #sidebar .n8n-sidebar-footer { background: var(--n8n-sidebar) !important; border-color: var(--n8n-border) !important; }
+        #sidebar .n8n-sidebar-brand-logo {
+            background: var(--n8n-surface-2) !important;
+            border: 1px solid var(--n8n-border);
+        }
+        #sidebar .n8n-sidebar-brand-text { color: var(--n8n-text) !important; }
+        #sidebar .n8n-sidebar-sub { color: var(--n8n-muted) !important; }
+        #sidebar .nav-section { color: var(--n8n-muted) !important; opacity: 0.8; }
+        #sidebar .nav-link { color: var(--n8n-muted); }
+        #sidebar .nav-link:hover {
+            background: rgba(255, 109, 90, 0.08);
+            color: var(--n8n-text);
+        }
+        #sidebar .nav-link.active {
+            background: linear-gradient(90deg, rgba(255, 109, 90, 0.18) 0%, rgba(234, 75, 113, 0.08) 100%) !important;
+            color: var(--n8n-accent) !important;
+            border: 1px solid rgba(255, 109, 90, 0.35) !important;
+        }
+        #sidebar .n8n-sidebar-supervise {
+            background: var(--n8n-surface-2) !important;
+            border-color: var(--n8n-border) !important;
+            color: var(--n8n-text) !important;
+        }
+        #sidebar .n8n-sidebar-supervise:hover {
+            border-color: #ff6d5a !important;
+        }
+        #sidebar .n8n-sidebar-avatar {
+            background: linear-gradient(135deg, #ff6d5a 0%, #ea4b71 100%) !important;
+            color: #ffffff !important;
+        }
+        body {
+            background-color: var(--n8n-bg);
+            background-image: radial-gradient(var(--n8n-dot) 1.15px, transparent 1.15px);
+            background-size: 22px 22px;
+            color: var(--n8n-text);
+        }
+        .n8n-title { color: var(--n8n-text) !important; }
+        .n8n-muted { color: var(--n8n-muted) !important; }
+        .n8n-divider { border-color: var(--n8n-border) !important; }
+        .n8n-divide > :not(:first-child) { border-color: var(--n8n-border) !important; }
+        .n8n-track { background: var(--n8n-track); }
+
+        html.n8n-dark header {
+            background: rgba(20, 23, 31, 0.92) !important;
+            border-bottom-color: var(--n8n-border) !important;
+        }
+        html.n8n-dark .card,
+        html.n8n-dark .kpi-card {
+            background: var(--n8n-surface) !important;
+            border-color: var(--n8n-border) !important;
+            color: var(--n8n-text);
+            box-shadow: 0 8px 24px -16px rgba(0, 0, 0, 0.7);
+        }
+        html.n8n-dark .card .bg-white,
+        html.n8n-dark .card .bg-slate-50\/70,
+        html.n8n-dark .card .bg-slate-50\/50,
+        html.n8n-dark .card .bg-slate-50 {
+            background: var(--n8n-surface-2) !important;
+            border-color: var(--n8n-border) !important;
+        }
+        html.n8n-dark .text-slate-900,
+        html.n8n-dark .text-slate-800 { color: #f1f5f9 !important; }
+        html.n8n-dark .text-slate-700 { color: #cbd5e1 !important; }
+        html.n8n-dark .text-slate-600,
+        html.n8n-dark .text-slate-500 { color: #94a3b8 !important; }
+        html.n8n-dark .border-slate-200,
+        html.n8n-dark .border-slate-200\/90,
+        html.n8n-dark .border-slate-200\/80,
+        html.n8n-dark .border-slate-100 { border-color: var(--n8n-border) !important; }
+        html.n8n-dark .divide-slate-100 > :not(:first-child) { border-color: var(--n8n-border) !important; }
+        html.n8n-dark .field {
+            background: #141720;
+            border-color: #32394d;
+            color: #f1f5f9;
+        }
+        html.n8n-dark .field::placeholder { color: #64748b; }
+        html.n8n-dark .btn-ghost {
+            background: #1f2330;
+            border-color: #333a4e;
+            color: #e2e8f0;
+        }
+        html.n8n-dark .btn-ghost:hover {
+            background: #292f42;
+            border-color: #475569;
+            color: #f8fafc;
+        }
+        html.n8n-dark .rtable thead th { background: #222633; border-color: var(--n8n-border); color: #94a3b8; }
+        html.n8n-dark .rtable tbody td, html.n8n-dark .rtable tbody th { border-color: var(--n8n-border); color: #e2e8f0; }
+        html.n8n-dark .rtable tbody tr:hover > * { background: rgba(255, 109, 90, 0.05); }
+
+        /* Badges adaptés au mode sombre */
+        html.n8n-dark .tone-indigo { background: rgba(99, 102, 241, 0.22); color: #a5b4fc; }
+        html.n8n-dark .tone-emerald { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
+        html.n8n-dark .tone-amber { background: rgba(245, 158, 11, 0.2); color: #fcd34d; }
+        html.n8n-dark .tone-rose { background: rgba(244, 63, 94, 0.2); color: #fda4af; }
+        html.n8n-dark .tone-violet { background: rgba(139, 92, 246, 0.22); color: #c4b5fd; }
+        html.n8n-dark .tone-slate { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; }
+
+        /* Dialogues / Modales en mode sombre */
+        html.n8n-dark dialog.modal {
+            background: #1b1e28;
+            color: #f1f5f9;
+            border: 1px solid #2e3446;
+            box-shadow: 0 28px 70px -12px rgba(0, 0, 0, 0.82);
+        }
+        html.n8n-dark dialog.modal::backdrop {
+            background: rgba(7, 9, 14, 0.78);
+            backdrop-filter: blur(6px);
+        }
+        html.n8n-dark .modal-head,
+        html.n8n-dark .modal-foot {
+            background: #151821;
+            border-color: #2e3446;
+        }
+        html.n8n-dark dialog.modal .bg-white {
+            background: #222633 !important;
+            border-color: var(--n8n-border) !important;
+        }
+        html.n8n-dark dialog.modal .bg-slate-50,
+        html.n8n-dark dialog.modal .bg-slate-50\/80,
+        html.n8n-dark dialog.modal .bg-slate-50\/70,
+        html.n8n-dark dialog.modal .bg-slate-50\/50 {
+            background: #151821 !important;
+            border-color: var(--n8n-border) !important;
+        }
+        html.n8n-dark dialog.modal .bg-slate-100 {
+            background: #2a3040 !important;
+            color: #e2e8f0 !important;
+            border-color: var(--n8n-border) !important;
+        }
+        html.n8n-dark dialog.modal .hover\:bg-slate-50:hover {
+            background: rgba(255, 109, 90, 0.08) !important;
+        }
+        html.n8n-dark dialog.modal .hover\:bg-slate-200:hover {
+            background: #333a4e !important;
+        }
+        html.n8n-dark dialog.modal .border-slate-300 {
+            border-color: #3a4259 !important;
+        }
+        html.n8n-dark dialog.modal kbd {
+            background: #222633 !important;
+            border-color: #3a4259 !important;
+            color: #cbd5e1 !important;
+        }
+        html.n8n-dark dialog.modal input[type="file"]::file-selector-button {
+            background: #2a3040;
+            color: #e2e8f0;
+        }
+        html.n8n-dark dialog.modal .text-brand-700,
+        html.n8n-dark dialog.modal .text-brand-600 {
+            color: #ff8e7e !important;
+        }
+        html.n8n-dark dialog.modal .border-brand-600 {
+            border-color: #ff6d5a !important;
+        }
+        html.n8n-dark dialog.modal .bg-emerald-50,
+        html.n8n-dark [role="status"].bg-emerald-50 {
+            background: rgba(16, 185, 129, 0.14) !important;
+            border-color: rgba(16, 185, 129, 0.35) !important;
+            color: #a7f3d0 !important;
+        }
+        html.n8n-dark dialog.modal .bg-rose-50,
+        html.n8n-dark dialog.modal .bg-rose-50\/40,
+        html.n8n-dark dialog.modal .bg-rose-50\/60,
+        html.n8n-dark [role="alert"].bg-rose-50 {
+            background: rgba(244, 63, 94, 0.14) !important;
+            border-color: rgba(244, 63, 94, 0.35) !important;
+            color: #fecdd3 !important;
+        }
+        html.n8n-dark dialog.modal .bg-amber-50 {
+            background: rgba(245, 158, 11, 0.14) !important;
+            border-color: rgba(245, 158, 11, 0.35) !important;
+            color: #fde68a !important;
+        }
+        html.n8n-dark dialog.modal .bg-indigo-50 {
+            background: rgba(99, 102, 241, 0.16) !important;
+            border-color: rgba(99, 102, 241, 0.4) !important;
+            color: #c7d2fe !important;
+        }
+        html.n8n-dark dialog.modal label:has(:checked).has-\[\:checked\]\:bg-emerald-50 {
+            background: rgba(16, 185, 129, 0.16) !important;
+            border-color: rgba(16, 185, 129, 0.55) !important;
+        }
+        html.n8n-dark dialog.modal label:has(:checked).has-\[\:checked\]\:bg-amber-50 {
+            background: rgba(245, 158, 11, 0.16) !important;
+            border-color: rgba(245, 158, 11, 0.55) !important;
+        }
+        html.n8n-dark dialog.modal label:has(:checked).has-\[\:checked\]\:bg-indigo-50 {
+            background: rgba(99, 102, 241, 0.18) !important;
+            border-color: rgba(99, 102, 241, 0.55) !important;
+        }
+        html.n8n-dark dialog.modal .text-emerald-900 { color: #a7f3d0 !important; }
+        html.n8n-dark dialog.modal .text-rose-900,
+        html.n8n-dark dialog.modal .text-rose-800 { color: #fecdd3 !important; }
+
+        .btn-primary {
+            background: linear-gradient(135deg, #ff6d5a 0%, #ea4b71 100%);
+            box-shadow: 0 6px 16px -6px rgba(255, 109, 90, 0.65);
+        }
+        .btn-primary:hover { filter: brightness(1.06); background: linear-gradient(135deg, #ff6d5a 0%, #ea4b71 100%); }
+        .nav-link.active {
+            background: linear-gradient(90deg, rgba(255, 109, 90, 0.22) 0%, rgba(234, 75, 113, 0.12) 100%);
+            color: #ff8e7e;
+            border: 1px solid rgba(255, 109, 90, 0.35);
+            box-shadow: none;
+        }
+
+        /* n8n Workflow Node Cards */
+        .n8n-canvas {
+            position: relative;
+            background-color: var(--n8n-surface-2);
+            background-image: radial-gradient(var(--n8n-dot) 1.25px, transparent 1.25px);
+            background-size: 20px 20px;
+            border: 1px solid var(--n8n-border);
+            border-radius: 1rem;
+        }
+        .n8n-node {
+            position: relative;
+            background: var(--n8n-surface);
+            border: 1.5px solid var(--n8n-border);
+            border-radius: 0.9rem;
+            padding: 0.9rem 1rem;
+            box-shadow: 0 6px 18px -10px rgba(0, 0, 0, 0.35);
+            transition: transform .15s ease, border-color .15s ease;
+        }
+        .n8n-node:hover { transform: translateY(-2px); border-color: #ff6d5a; }
+        .n8n-port {
+            position: absolute;
+            top: 50%;
+            width: 10px;
+            height: 10px;
+            border-radius: 999px;
+            background: var(--n8n-surface);
+            border: 2px solid #ff6d5a;
+            transform: translateY(-50%);
+        }
+        .n8n-port-left { left: -6px; }
+        .n8n-port-right { right: -6px; }
+        @keyframes n8nDash { to { stroke-dashoffset: -28; } }
+        .n8n-wire { stroke-dasharray: 6 6; animation: n8nDash 1.4s linear infinite; }
     </style>
+    <script>
+        (function(){
+            try {
+                var saved = localStorage.getItem('mc_admin_n8n_theme');
+                if (saved !== 'light') document.documentElement.classList.add('n8n-dark');
+            } catch(e) { document.documentElement.classList.add('n8n-dark'); }
+        })();
+    </script>
 </head>
 
 <body class="h-full">
@@ -206,32 +487,32 @@
 
         <!-- Menu latéral exécutif -->
         <aside id="sidebar" aria-label="Navigation principale"
-            class="fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] -translate-x-full flex-col bg-slate-950 text-slate-200 transition-transform duration-200 lg:static lg:translate-x-0 border-r border-slate-900">
-            <div class="flex items-center gap-3 border-b border-white/10 px-5 py-4">
-                <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-white p-2 shadow-sm">
+            class="fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] -translate-x-full flex-col transition-transform duration-200 lg:static lg:translate-x-0">
+            <div class="n8n-sidebar-sep flex items-center gap-3 border-b px-5 py-4">
+                <div class="n8n-sidebar-brand-logo flex h-10 w-10 items-center justify-center rounded-xl p-2 shadow-sm">
                     <img src="{{ asset('img/icone_droite.svg') }}" alt="" class="h-full w-full object-contain">
                 </div>
                 <div class="min-w-0">
                     <div class="flex items-center gap-2">
-                        <span class="text-lg font-extrabold leading-none text-white">MalCom</span>
-                        <span class="rounded-md bg-brand-500/20 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-brand-300 border border-brand-500/30">Central</span>
+                        <span class="n8n-sidebar-brand-text text-lg font-extrabold leading-none">MalCom</span>
+                        <span class="rounded-md bg-[#ff6d5a]/15 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-[#ff6d5a] border border-[#ff6d5a]/30">Central</span>
                     </div>
-                    <div class="mt-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">Console SuperAdmin</div>
+                    <div class="n8n-sidebar-sub mt-1 text-[10px] font-bold uppercase tracking-widest">Console SuperAdmin</div>
                 </div>
                 <button type="button" onclick="toggleSidebar(false)" aria-label="Fermer le menu"
-                    class="ml-auto flex h-9 w-9 items-center justify-center rounded-lg bg-white/10 text-slate-300 lg:hidden">
+                    class="ml-auto flex h-9 w-9 items-center justify-center rounded-lg border n8n-divider n8n-muted lg:hidden">
                     <i class="bi bi-x-lg"></i>
                 </button>
             </div>
 
             <div class="px-3 pt-3">
                 <button type="button" data-open="quick-supervise-dialog"
-                    class="flex w-full items-center justify-between gap-2 rounded-xl border border-indigo-400/30 bg-indigo-500/15 px-3 py-2.5 text-left text-xs font-bold text-indigo-100 hover:bg-indigo-500/25 transition-colors cursor-pointer">
+                    class="n8n-sidebar-supervise flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left text-xs font-bold transition-colors cursor-pointer">
                     <span class="flex items-center gap-2 truncate">
-                        <i class="bi bi-shield-check text-indigo-300"></i>
+                        <i class="bi bi-shield-check text-[#ff6d5a]"></i>
                         <span>Superviser une boutique</span>
                     </span>
-                    <kbd class="rounded bg-slate-900/80 px-1.5 py-0.5 font-mono text-[10px] text-indigo-200 border border-white/10">⌘K</kbd>
+                    <kbd class="rounded px-1.5 py-0.5 font-mono text-[10px] n8n-muted border n8n-divider">⌘K</kbd>
                 </button>
             </div>
 
@@ -253,6 +534,11 @@
                 </a>
 
                 <div class="nav-section">Infrastructure &amp; Support</div>
+                <a href="{{ route('admin.monitoring.index') }}" class="nav-link {{ request()->routeIs('admin.monitoring.*') ? 'active' : '' }}">
+                    <i class="bi bi-broadcast-pin text-base text-[#ff6d5a]"></i>
+                    <span>Trafic &amp; Telegram</span>
+                    <span class="ml-auto h-2 w-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                </a>
                 <a href="{{ route('admin.backups.index') }}" class="nav-link {{ request()->routeIs('admin.backups.*') ? 'active' : '' }}">
                     <i class="bi bi-cloud-check-fill text-base"></i><span>Sauvegardes &amp; Drive</span>
                 </a>
@@ -264,19 +550,19 @@
                 </a>
             </nav>
 
-            <div class="border-t border-white/10 p-3 space-y-2.5 bg-slate-950/80">
+            <div class="n8n-sidebar-footer border-t p-3 space-y-2.5">
                 <div class="flex items-center gap-3 px-2">
-                    <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-sm font-extrabold text-white shadow-sm">
+                    <div class="n8n-sidebar-avatar flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-extrabold shadow-sm">
                         {{ strtoupper(substr(auth()->user()->name ?? 'A', 0, 1)) }}
                     </div>
                     <div class="min-w-0">
-                        <div class="truncate text-sm font-bold text-white">{{ auth()->user()->name }}</div>
-                        <div class="truncate text-[11px] text-slate-400">{{ auth()->user()->email }}</div>
+                        <div class="n8n-sidebar-brand-text truncate text-sm font-bold">{{ auth()->user()->name }}</div>
+                        <div class="n8n-sidebar-sub truncate text-[11px]">{{ auth()->user()->email }}</div>
                     </div>
                 </div>
                 <form method="POST" action="{{ route('logout') }}">
                     @csrf
-                    <button type="submit" class="btn w-full bg-rose-500/10 text-rose-300 border-rose-500/20 hover:bg-rose-500 hover:text-white">
+                    <button type="submit" class="btn w-full bg-rose-500/10 text-rose-400 border-rose-500/25 hover:bg-rose-500 hover:text-white">
                         <i class="bi bi-box-arrow-right"></i> Déconnexion
                     </button>
                 </form>
@@ -300,6 +586,13 @@
                 </div>
 
                 <div class="flex items-center gap-2">
+                    <a href="{{ route('admin.monitoring.index') }}" class="hidden md:inline-flex items-center gap-1.5 rounded-full border border-[#ff6d5a]/35 bg-[#ff6d5a]/10 px-2.5 py-1 text-[11px] font-mono font-bold text-[#ff6d5a] hover:bg-[#ff6d5a]/20" title="Trafic API en temps réel">
+                        <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-ping"></span>
+                        <span id="topbar-live-rpm">—</span> req/min
+                    </a>
+                    <button type="button" id="n8n-theme-toggle" class="btn btn-ghost btn-sm" title="Basculer thème Studio Sombre / Clair">
+                        <i class="bi bi-circle-half"></i>
+                    </button>
                     <button type="button" data-open="quick-supervise-dialog"
                         class="hidden sm:inline-flex btn btn-supervise btn-sm">
                         <i class="bi bi-eye-fill text-indigo-300"></i>
@@ -342,7 +635,7 @@
     <dialog id="quick-supervise-dialog" class="modal modal-lg" aria-labelledby="qs-title" closedby="any">
         <div class="modal-head">
             <div class="flex items-center gap-3 min-w-0">
-                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-indigo-300">
+                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-indigo-300 border border-indigo-500/25">
                     <i class="bi bi-shield-check text-lg"></i>
                 </span>
                 <div>
@@ -505,6 +798,24 @@
                 setTimeout(() => btn.innerHTML = old, 1800);
             });
         }
+
+        /* Toggle Studio Sombre / Clair façon n8n */
+        document.getElementById('n8n-theme-toggle')?.addEventListener('click', () => {
+            const isDark = document.documentElement.classList.toggle('n8n-dark');
+            try { localStorage.setItem('mc_admin_n8n_theme', isDark ? 'dark' : 'light'); } catch(e) {}
+        });
+
+        /* Indicateur live req/min dans la topbar */
+        (function pollTopbarRpm(){
+            const el = document.getElementById('topbar-live-rpm');
+            if (!el) return;
+            const load = () => fetch(@json(route('admin.telemetry.live')), { headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' } })
+                .then(r => r.ok ? r.json() : null)
+                .then(d => { if (d && typeof d.rpm_current === 'number') el.textContent = d.rpm_current; })
+                .catch(() => {});
+            load();
+            setInterval(load, 10000);
+        })();
     </script>
 </body>
 

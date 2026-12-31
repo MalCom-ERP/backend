@@ -427,10 +427,15 @@ class ComptaProController extends Controller
     {
         $r = $this->resolveScope($request);
         if (!$r['boutique_id']) return response()->json(['message' => 'Boutique non identifiée.'], 400);
-        $csv = $this->comptaPro->buildFecCsvContent($r['scope'], $request->input('date_debut'), $request->input('date_fin'));
-        return response($csv, 200, [
+        $scope = $r['scope'];
+        $dateDebut = $request->input('date_debut');
+        $dateFin = $request->input('date_fin');
+        $filename = 'FEC-SYSCOHADA-' . date('Ymd') . '.csv';
+
+        return response()->streamDownload(function () use ($scope, $dateDebut, $dateFin) {
+            $this->comptaPro->streamFecCsv($scope, $dateDebut, $dateFin);
+        }, $filename, [
             'Content-Type' => 'text/csv; charset=UTF-8',
-            'Content-Disposition' => 'attachment; filename="FEC-SYSCOHADA-' . date('Ymd') . '.csv"',
         ]);
     }
 

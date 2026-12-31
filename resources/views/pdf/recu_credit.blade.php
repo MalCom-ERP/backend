@@ -2,6 +2,29 @@
 
 @section('title', 'Reçu de Crédit N° ' . str_pad($vente->id, 6, '0', STR_PAD_LEFT))
 
+@section('page_margin')
+    @php
+        $dtMargin = $docTheme ?? \App\Support\DocumentTheme::fromBoutique($boutique ?? null);
+    @endphp
+    {{ ($dtMargin['modele'] ?? 'default') === 'dima_distribution' ? '5.5mm 8.5mm 13.5mm 8.5mm' : '12mm 14mm 26mm 14mm' }}
+@endsection
+
+@section('styles')
+    @php
+        $dtStyle = $docTheme ?? \App\Support\DocumentTheme::fromBoutique($boutique ?? null);
+    @endphp
+    @if(($dtStyle['modele'] ?? 'default') === 'dima_distribution')
+        <style>
+            .doc-footer-fixed {
+                bottom: -9.5mm;
+                font-size: 6pt;
+                line-height: 1.2;
+                padding-top: 2px;
+            }
+        </style>
+    @endif
+@endsection
+
 @section('fixed_footer')
     @php
         $docTheme = $docTheme ?? \App\Support\DocumentTheme::fromBoutique($boutique ?? null);
@@ -62,6 +85,7 @@
         @include('pdf.partials.dima_distribution', [
             'docTitle' => 'FACTURE / CRÉDIT N°',
             'docNumber' => $crdNum,
+            'saleRef' => $vente->id,
             'docDateRaw' => $vente->date_vente,
             'client' => $vente->client,
             'items' => $dimaItems,

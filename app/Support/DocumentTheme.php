@@ -95,14 +95,15 @@ class DocumentTheme
             'id' => 'dima_distribution',
             'name' => 'Distribution & Négoce',
             'short_name' => 'Distribution',
-            'badge' => 'Format Distribution 5 col.',
-            'description' => 'Mise en page distribution et négoce structurée : identité à gauche, cadre client à droite, tableau encadré 5 colonnes (Réf., Désignation, Qté, P.U., Montant) et bloc totaux encadré.',
+            'badge' => 'Format Distribution 6 col.',
+            'description' => 'Mise en page distribution haute densité (jusqu\'à 58 articles par facture sur 1 page, suite sur facture liée) : slogan visible, client centré, 6 colonnes (N°, Réf., Désignation, Qté, P.U., Montant) et triple visa (POUR ACQUIT / LE RÉCEPTIONNEUR / LE FOURNISSEUR).',
             'primary' => '#111827',
             'secondary' => '#1e40af',
             'accent_bg' => '#f8fafc',
             'is_default' => false,
             'font_family' => "'DejaVu Sans', Helvetica, Arial, sans-serif",
             'default_sig_client' => 'POUR ACQUIT',
+            'default_sig_middle' => 'LE RÉCEPTIONNEUR',
             'default_sig_boutique' => 'LE FOURNISSEUR',
         ],
     ];
@@ -354,6 +355,10 @@ class DocumentTheme
         if ($libSigClient === '') {
             $libSigClient = $meta['default_sig_client'];
         }
+        $libSigMiddle = trim((string) ($config['libelle_signature_receptionneur'] ?? ''));
+        if ($libSigMiddle === '') {
+            $libSigMiddle = $meta['default_sig_middle'] ?? 'LE RÉCEPTIONNEUR';
+        }
         $libSigBoutique = trim((string) ($config['libelle_signature_boutique'] ?? ''));
         if ($libSigBoutique === '') {
             $libSigBoutique = $meta['default_sig_boutique'];
@@ -407,6 +412,7 @@ class DocumentTheme
             'afficher_lignes_vides' => $afficherLignesVides,
             'nb_lignes_carnet' => $nbLignesCarnet,
             'libelle_signature_client' => $libSigClient,
+            'libelle_signature_receptionneur' => $libSigMiddle,
             'libelle_signature_boutique' => $libSigBoutique,
             'stamp_color' => $modele === 'carnet_uemoa' ? $secondary : $primary,
         ];

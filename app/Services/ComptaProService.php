@@ -192,12 +192,13 @@ class ComptaProService
             return $ex;
         }
 
-        $ex->date_verrouillage = Carbon::parse($dateVerrouillage)->format('Y-m-d');
+        $parsedDate = Carbon::parse($dateVerrouillage)->format('Y-m-d');
+        $ex->date_verrouillage = $parsedDate;
         $ex->save();
 
         $this->logAudit($boutiqueId, $userId, 'VERROUILLAGE_PERIODE', 'ExerciceComptable', $ex->id, [
             'exercice' => $ex->code,
-            'date_verrouillage' => $ex->date_verrouillage->format('Y-m-d'),
+            'date_verrouillage' => $parsedDate,
         ]);
 
         return $ex;
@@ -1115,5 +1116,76 @@ class ComptaProService
         }
 
         return "\xEF\xBB\xBF" . implode("\r\n", $lines) . "\r\n";
+    }
+
+    /**
+     * Exporte le FEC SYSCOHADA en streaming direct (cursor + php://output) pour les gros volumes (100k+ écritures).
+     */
+    public function streamFecCsv(int|array $boutiqueScope, ?string $dateDebut = null, ?string $dateFin = null, $output = null): void
+    {
+        $closeAfter = false;
+        if ($output === null) {
+            $output = fopen('php://output', 'w');
+            $closeAfter = true;
+        }
+        fwrite($output, "\xEF\xBB\xBF");
+
+        $header = [
+            'JournalCode', 'JournalLib', 'EcritureNum', 'EcritureDate',
+            'CompteNum', 'CompteLib', 'CompAuxNum', 'CompAuxLib',
+            'PieceRef', 'PieceDate', 'EcritureLib', 'Debit', 'Credit',
+            'EcritureLet', 'DateLet', 'ValidDate', 'Etablissement',
+        ];
+        fwrite($output, implode(';', $header) . "\r\n");
+
+        $ids = is_array($boutiqueScope) ? array_values(array_unique(array_map('intval', $boutiqueScope))) : [(int) $boutiqueScope];
+
+        $query = EcritureComptable::with(['journal:id,code,libelle', 'boutique:id,nom', 'lignes.compte:id,numero,libelle'])
+            ->whereIn('boutique_id', $ids)
+            ->orderBy('date_ecriture')
+            ->orderBy('id');
+
+        if ($dateDebut) {
+            $query->whereDate('date_ecriture', '>=', $dateDebut);
+        }
+        if ($dateFin) {
+            $query->whereDate('date_ecriture', '<=', $dateFin);
+        }
+
+        $query->chunk(250, function ($ecritures) use ($output) {
+            foreach ($ecritures as $e) {
+                $jCode = $e->journal?->code ?? 'OD';
+                $jLib = str_replace(';', ',', (string) ($e->journal?->libelle ?? ''));
+                $dateEcr = $e->date_ecriture ? Carbon::parse($e->date_ecriture)->format('Ymd') : date('Ymd');
+                $etabNom = str_replace(';', ',', (string) ($e->boutique?->nom ?? ''));
+
+                foreach ($e->lignes as $l) {
+                    $row = [
+                        $jCode,
+                        $jLib,
+                        $e->numero_piece,
+                        $dateEcr,
+                        $l->compte?->numero ?? '',
+                        str_replace(';', ',', (string) ($l->compte?->libelle ?? '')),
+                        '',
+                        '',
+                        $e->numero_piece,
+                        $dateEcr,
+                        str_replace(["\r", "\n", ';'], ' ', (string) ($l->libelle ?: $e->libelle)),
+                        number_format((float) $l->debit, 2, '.', ''),
+                        number_format((float) $l->credit, 2, '.', ''),
+                        $l->lettrage_code ?? '',
+                        $l->lettree_at ? Carbon::parse($l->lettree_at)->format('Ymd') : '',
+                        $dateEcr,
+                        $etabNom,
+                    ];
+                    fwrite($output, implode(';', $row) . "\r\n");
+                }
+            }
+        });
+
+        if ($closeAfter && is_resource($output)) {
+            fclose($output);
+        }
     }
 }

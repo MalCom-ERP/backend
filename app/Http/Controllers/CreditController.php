@@ -8,6 +8,7 @@ use App\Models\FactureVente;
 use App\Models\Facture;
 use App\Models\PaiementCredit;
 use App\Models\Inventaire;
+use App\Services\BoutiqueCacheService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -121,6 +122,7 @@ class CreditController extends Controller
             app(\App\Services\ComptaService::class)->enregistrerPaiementCredit($paiement);
 
             DB::commit();
+            BoutiqueCacheService::bump((int) $boutique_id, ['ventes', 'clients', 'dashboard']);
             return response()->json(['message' => 'Paiement enregistré avec succès', 'paiement' => $paiement], 201);
         } catch (\Exception $e) {
             DB::rollBack();

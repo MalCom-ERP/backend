@@ -146,6 +146,12 @@ class AuthController extends Controller
         }
 
         $user->save();
+        \App\Services\AuditLogService::record('utilisateurs', 'update', "Mise à jour du compte {$user->name} ({$user->role})", [
+            'boutique_id' => $user->boutique_id,
+            'entity_type' => 'User',
+            'entity_id' => $user->id,
+            'new_values' => ['role' => $user->role, 'is_active' => $user->is_active, 'permissions' => $user->permissions],
+        ]);
         return response()->json($user, 200);
     }
 
@@ -201,6 +207,13 @@ class AuthController extends Controller
             'permissions' => is_array($permissions) ? $permissions : null,
         ]);
 
+        \App\Services\AuditLogService::record('utilisateurs', 'create', "Création du compte {$user->name} ({$user->role})", [
+            'boutique_id' => $user->boutique_id,
+            'entity_type' => 'User',
+            'entity_id' => $user->id,
+            'new_values' => ['name' => $user->name, 'email' => $user->email, 'role' => $user->role],
+        ]);
+
         return response()->json($user, 200);
     }
 
@@ -243,6 +256,12 @@ class AuthController extends Controller
         }
 
         $user->save();
+        \App\Services\AuditLogService::record('utilisateurs', 'update', "Mise à jour du compte {$user->name} ({$user->role})", [
+            'boutique_id' => $user->boutique_id,
+            'entity_type' => 'User',
+            'entity_id' => $user->id,
+            'new_values' => ['role' => $user->role, 'is_active' => $user->is_active, 'permissions' => $user->permissions],
+        ]);
         return response()->json($user, 200);
     }
 
@@ -252,6 +271,11 @@ class AuthController extends Controller
         $user = User::findOrFail($id);
         $user->is_active = !$user->is_active;
         $user->save();
+        \App\Services\AuditLogService::record('utilisateurs', $user->is_active ? 'activate' : 'suspend', ($user->is_active ? 'Réactivation' : 'Suspension') . " du compte {$user->name}", [
+            'boutique_id' => $user->boutique_id,
+            'entity_type' => 'User',
+            'entity_id' => $user->id,
+        ]);
 
         // Si l'utilisateur est désactivé, on révoque ses jetons
         if (!$user->is_active) {

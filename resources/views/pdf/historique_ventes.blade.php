@@ -18,6 +18,8 @@
         'metaRows' => array_values(array_filter([
             ['label' => 'Période', 'value' => $periodeHist],
             !empty($filters['status']) ? ['label' => 'Statut', 'value' => strtoupper($filters['status'])] : null,
+            !empty($filters['vendeur_label']) ? ['label' => 'Vendeur', 'value' => $filters['vendeur_label']] : null,
+            !empty($filters['moyen_paiement']) ? ['label' => 'Paiement', 'value' => ucfirst(str_replace('_', ' ', $filters['moyen_paiement']))] : null,
             ['label' => 'Édité le', 'value' => now()->format('d/m/Y H:i')],
         ])),
     ])
@@ -51,6 +53,24 @@
             @endif
         </tr>
     </table>
+
+    @if(!empty($summary['par_moyen_paiement']))
+        <table style="width: 100%; border-collapse: collapse; margin: 0 0 12px 0; border: 1px solid #cbd5e1; background: #f8fafc;">
+            <tr>
+                <td style="padding: 6px 10px; font-size: 7.5pt; font-weight: 900; text-transform: uppercase; color: #334155; border-bottom: 1px solid #cbd5e1;" colspan="{{ max(1, count($summary['par_moyen_paiement'])) }}">
+                    Répartition par moyen de paiement
+                </td>
+            </tr>
+            <tr>
+                @foreach ($summary['par_moyen_paiement'] as $modeLabel => $modeTotal)
+                    <td style="padding: 6px 10px; border-right: 1px solid #e2e8f0; text-align: center;">
+                        <div class="text-xs text-muted uppercase font-bold">{{ $modeLabel }}</div>
+                        <div style="font-size: 9pt; font-weight: 900; color: #0f172a; margin-top: 2px;">{{ number_format((float) $modeTotal, 0, ',', ' ') }} F</div>
+                    </td>
+                @endforeach
+            </tr>
+        </table>
+    @endif
 
     {{-- Tableau des ventes --}}
     <table class="data-table">

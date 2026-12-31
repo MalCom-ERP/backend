@@ -60,6 +60,17 @@ class SuperAdminController extends Controller
 
             $request->session()->regenerate();
 
+            try {
+                $tg = app(\App\Services\TelegramAlertService::class);
+                if ($tg->getConfig()['notify_admin_login'] ?? false) {
+                    $tg->sendCustomAlert('admin_login', 'Connexion SuperAdmin détectée', [
+                        'Compte' => "{$user->name} ({$user->email})",
+                        'IP' => $request->ip() ?? '—',
+                        'Navigateur' => mb_substr((string) $request->userAgent(), 0, 120),
+                    ], 'info');
+                }
+            } catch (\Throwable) {}
+
             return redirect()->intended(route('admin.dashboard'));
         }
 
@@ -126,8 +137,9 @@ class SuperAdminController extends Controller
 
         $derniers = $roots->sortByDesc('created_at')->take(5)->values();
         $systemHealth = $this->collectSystemHealth();
+        $telemetry = app(\App\Services\ServerTelemetryService::class)->getLiveSnapshot();
 
-        return view('admin.dashboard', compact('kpis', 'aSurveiller', 'states', 'parNature', 'derniers', 'filialesParRoot', 'systemHealth'));
+        return view('admin.dashboard', compact('kpis', 'aSurveiller', 'states', 'parNature', 'derniers', 'filialesParRoot', 'systemHealth', 'telemetry'));
     }
 
     private function collectSystemHealth(): array
@@ -1691,6 +1703,69 @@ class SuperAdminController extends Controller
         }
 
         return back()->with('success', 'Journal d\'erreurs laravel.log réinitialisé.');
+    }
+
+    /* ------------------------------------------------------------------ */
+    /*  Monitoring Trafic Serveur & Alertes Telegram (Style n8n)           */
+    /* ------------------------------------------------------------------ */
+
+    public function monitoringIndex()
+    {
+        $telemetry = app(\App\Services\ServerTelemetryService::class)->getLiveSnapshot();
+        $telegramCfg = app(\App\Services\TelegramAlertService::class)->getConfig();
+        $rootsParNature = Boutique::with('nature')
+            ->whereNull('parent_id')
+            ->orderBy('nom')
+            ->get()
+            ->groupBy(fn (Boutique $b) => $b->nature?->name ?? self::SANS_NATURE);
+
+        return view('admin.monitoring.index', compact('telemetry', 'telegramCfg', 'rootsParNature'));
+    }
+
+    public function telemetryLive()
+    {
+        return response()->json(app(\App\Services\ServerTelemetryService::class)->getLiveSnapshot(), 200);
+    }
+
+    public function saveTelegramConfig(Request $request)
+    {
+        $validated = $request->validate([
+            'telegram_bot_token' => ['nullable', 'string', 'max:200'],
+            'telegram_chat_id' => ['nullable', 'string', 'max:60'],
+        ]);
+
+        $userId = Auth::id();
+        $rawToken = trim((string) ($validated['telegram_bot_token'] ?? ''));
+        if ($rawToken !== '') {
+            $cleanToken = app(\App\Services\TelegramAlertService::class)->normalizeToken($rawToken);
+            if (!preg_match('/^\d+:[A-Za-z0-9_-]{20,}$/', $cleanToken)) {
+                return redirect()->route('admin.monitoring.index')
+                    ->withErrors([
+                        'telegram_bot_token' => "Format du Bot Token Telegram invalide. Utilisez le jeton exact fourni par @BotFather au format 123456789:AAH... (sans préfixe 'bot').",
+                    ]);
+            }
+            \App\Models\SystemSetting::setValue('telegram_bot_token', $cleanToken, true, $userId);
+        }
+
+        \App\Models\SystemSetting::setValue('telegram_chat_id', trim((string) ($validated['telegram_chat_id'] ?? '')), false, $userId);
+        \App\Models\SystemSetting::setValue('telegram_enabled', $request->boolean('telegram_enabled') ? '1' : '0', false, $userId);
+        \App\Models\SystemSetting::setValue('telegram_notify_500', $request->boolean('telegram_notify_500') ? '1' : '0', false, $userId);
+        \App\Models\SystemSetting::setValue('telegram_notify_backup_fail', $request->boolean('telegram_notify_backup_fail') ? '1' : '0', false, $userId);
+        \App\Models\SystemSetting::setValue('telegram_notify_admin_login', $request->boolean('telegram_notify_admin_login') ? '1' : '0', false, $userId);
+
+        \App\Services\AuditLogService::record('superadmin', 'update', 'Mise à jour de la configuration des alertes Telegram');
+
+        return redirect()->route('admin.monitoring.index')
+            ->with('success', 'Configuration Telegram enregistrée (jeton chiffré en base de données).');
+    }
+
+    public function testTelegramAlert()
+    {
+        $res = app(\App\Services\TelegramAlertService::class)->sendTestAlert(Auth::user());
+        if ($res['ok']) {
+            return redirect()->route('admin.monitoring.index')->with('success', $res['message']);
+        }
+        return redirect()->route('admin.monitoring.index')->withErrors(['telegram' => $res['message']]);
     }
 
     private function resolveBackupPath(string $rel): ?string

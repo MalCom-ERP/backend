@@ -95,11 +95,11 @@ class VenteController extends Controller
         $request->validate([
             'vente_id' => 'required|integer',
             'produits' => 'required|array',
-            'remise' => 'numeric',
+            'remise' => 'nullable|numeric|min:0',
+            'date_vente' => 'nullable|date',
         ]);
 
-        $venteId = $request->vente_id;
-        $vente = Vente::findOrFail($venteId);
+        $venteId = (int) $request->vente_id;
         $user = Auth::user();
         $boutique_id = $this->getBoutiqueId();
 
@@ -107,105 +107,359 @@ class VenteController extends Controller
             return response()->json(['message' => 'Boutique non identifiée'], 400);
         }
 
+        $vente = Vente::where('boutique_id', $boutique_id)->findOrFail($venteId);
+        $boutiqueObj = Boutique::with('nature')->find($boutique_id);
+        $fefoService = class_exists(\App\Services\SuperetteFefoService::class)
+            ? app(\App\Services\SuperetteFefoService::class)
+            : null;
+        $fefoCfg = $fefoService
+            ? $fefoService->isSuperetteFefoActive($boutiqueObj)
+            : ['active' => false, 'enable_lots_fefo' => false, 'expired_sale_policy' => 'allow'];
+        $isAdminForOverride = $user && method_exists($user, 'isAdminRole') ? $user->isAdminRole() : false;
+        $allowExpiredOverride = $request->boolean('allow_expired_override', false);
+
         $ancienMontantTotal = (float) $vente->montant_total;
         $ancienSurplusTotal = (float) ($vente->surplus ?? 0);
-        $nouveauMontantBrut = 0;
-        $nouvelleRemiseTotale = (float) $request->input('remise', 0); // User can adjust global remise too
+        $oldDateVente = $vente->date_vente ? \Carbon\Carbon::parse($vente->date_vente)->format('Y-m-d') : now()->format('Y-m-d');
+        $newDateVente = $request->filled('date_vente')
+            ? \Carbon\Carbon::parse($request->input('date_vente'))->format('Y-m-d')
+            : null;
+        $effectiveDate = $newDateVente ?: $oldDateVente;
+
+        $nouveauMontantBrut = 0.0;
+        $nouvelleRemiseTotale = (float) $request->input('remise', 0);
 
         DB::beginTransaction();
         try {
+            if ($newDateVente !== null && $newDateVente !== $oldDateVente) {
+                $vente->date_vente = $newDateVente;
+                Inventaire::where('boutique_id', $boutique_id)
+                    ->where('vente_id', $vente->id)
+                    ->update(['date' => $newDateVente]);
+                \App\Models\EcritureComptable::where('boutique_id', $boutique_id)
+                    ->where('source_type', 'Vente')
+                    ->where('source_id', $vente->id)
+                    ->update(['date_ecriture' => $newDateVente]);
+            }
+
+            $existingDetails = DetailVente::where('vente_id', $venteId)->get()->keyBy('id');
+            $handledDetailIds = [];
+
             foreach ($request->produits as $produitData) {
-                // Handle different payload structures
-                $produitId = $produitData['produit']['id'] ?? $produitData['produit_id'];
-                $nouvelleQte = (int) $produitData['quantite'];
-                $nouveauPrixU = isset($produitData['prix_unitaire']) ? (float)$produitData['prix_unitaire'] : null;
-                $nouvelleRemiseLigne = (float) ($produitData['remise'] ?? 0);
+                $detailId = !empty($produitData['detail_id'])
+                    ? (int) $produitData['detail_id']
+                    : (!empty($produitData['id']) ? (int) $produitData['id'] : null);
+                $produitId = (int) ($produitData['produit']['id'] ?? ($produitData['produit_id'] ?? 0));
+                $isHorsStock = !empty($produitData['is_hors_stock']) || ($produitId <= 0);
+                $nouvelleQte = round((float) ($produitData['quantite'] ?? 0), 3);
+                $nouveauPrixU = isset($produitData['prix_unitaire']) ? max(0, round((float) $produitData['prix_unitaire'], 2)) : null;
+                $nouvelleRemiseLigne = max(0, round((float) ($produitData['remise'] ?? 0), 2));
 
-                $detailVente = DetailVente::where('vente_id', $venteId)
-                    ->where('produit_id', $produitId)
-                    ->first();
-
-                if (!$detailVente) continue;
-
-                $ancienneQte = $detailVente->quantite;
-                $ancienPrixU = (float) $detailVente->prix_unitaire;
-                $ancienneRemiseLigne = (float) $detailVente->remise;
-
-                $difference = $ancienneQte - $nouvelleQte;
-                $diffRemise = $ancienneRemiseLigne - $nouvelleRemiseLigne;
-                $diffPrix = ($nouveauPrixU !== null) ? ($nouveauPrixU - $ancienPrixU) : 0;
-
-                // Update unit price if provided
-                if ($nouveauPrixU !== null) {
-                    $detailVente->prix_unitaire = $nouveauPrixU;
+                // Résoudre la ligne existante (par detail_id d'abord, puis par produit_id non encore traité)
+                $detailVente = null;
+                if ($detailId && $existingDetails->has($detailId) && !in_array($detailId, $handledDetailIds, true)) {
+                    $detailVente = $existingDetails->get($detailId);
+                } elseif (!$isHorsStock && $produitId > 0) {
+                    $detailVente = $existingDetails->first(function ($d) use ($produitId, $handledDetailIds) {
+                        return (int) $d->produit_id === $produitId && !in_array($d->id, $handledDetailIds, true);
+                    });
                 }
 
-                if ($difference != 0 || $diffRemise != 0 || $diffPrix != 0) {
-                    $stock = Stock::where('produit_id', $produitId)
-                        ->where('boutique_id', $boutique_id)
-                        ->first();
+                if ($detailVente) {
+                    $handledDetailIds[] = $detailVente->id;
+                    $ancienneQte = (float) $detailVente->quantite;
+                    $ancienPrixU = (float) $detailVente->prix_unitaire;
+                    $ancienneRemiseLigne = (float) $detailVente->remise;
+                    $facteur = max(0.001, (float) ($detailVente->quantite_conditionnement ?? 1));
 
-                    if ($difference != 0 && $stock) {
-                        $stock->quantite += $difference;
-                        $stock->save();
-                    }
+                    $difference = round($ancienneQte - $nouvelleQte, 3);
+                    $diffStock = round($difference * $facteur, 3);
+                    $diffRemise = $ancienneRemiseLigne - $nouvelleRemiseLigne;
+                    $diffPrix = ($nouveauPrixU !== null) ? ($nouveauPrixU - $ancienPrixU) : 0;
 
-                    // Récupérer le prix d'achat historique enregistré lors de la vente initiale
-                    $histPrixAchat = Inventaire::where('vente_id', $vente->id)
-                        ->where('produit_id', $produitId)
-                        ->where('type', 'retrait')
-                        ->value('prix_achat');
-                    $prixAchatHistorique = $histPrixAchat !== null ? (float)$histPrixAchat : ($stock ? (float)$stock->prix_achat : 0);
+                    if ($detailVente->produit_id) {
+                        $lineProduitId = (int) $detailVente->produit_id;
+                        $stock = null;
 
-                    $remiseAudit = $diffRemise + ($diffPrix * $nouvelleQte); // Correction for profit impact
-                    $itemSurplusUnit = (float) ($detailVente->surplus_unitaire ?? 0);
+                        if ($diffStock != 0) {
+                            $stock = Stock::where('produit_id', $lineProduitId)
+                                ->where('boutique_id', $boutique_id)
+                                ->lockForUpdate()
+                                ->first();
+                            $pNom = $detailVente->designation ?: ($detailVente->produit?->nom ?? "Produit #{$lineProduitId}");
 
-                    Inventaire::create([
-                        'produit_id' => $produitId,
-                        'boutique_id' => $boutique_id,
-                        'user_id' => $user->id,
-                        'vente_id' => $vente->id,
-                        'quantite' => abs($difference),
-                        'type' => $difference >= 0 ? 'ajout' : 'retrait',
-                        'prix_achat' => $prixAchatHistorique,
-                        'prix_vente' => $nouveauPrixU ?? $detailVente->prix_unitaire,
-                        'remise' => $remiseAudit, 
-                        'surplus' => max(0, $difference * $itemSurplusUnit),
-                        'description' => ($difference > 0 ? 'Retour Client (Audit)' : ($difference < 0 ? 'Ajustement Vente' : 'Correction Prix/Remise')) . ' sur Vente #' . $venteId,
-                        'date' => now()->format('Y-m-d')
-                    ]);
-                }
+                            if ($diffStock < 0) {
+                                // Augmentation de la quantité vendue : vérifier & déduire le stock
+                                $needed = abs($diffStock);
+                                $dispo = $stock ? (float) $stock->quantite_disponible : 0.0;
+                                if (!$stock || ($dispo + 0.0005) < $needed) {
+                                    throw new \Exception("Stock insuffisant pour {$pNom} (disponible : {$dispo}).");
+                                }
+                                if ($fefoCfg['active']) {
+                                    $fefoService->checkExpiredPolicy(
+                                        (int) $boutique_id,
+                                        $lineProduitId,
+                                        $needed,
+                                        $fefoCfg,
+                                        $allowExpiredOverride,
+                                        $isAdminForOverride,
+                                        $pNom
+                                    );
+                                    if ($fefoCfg['enable_lots_fefo']) {
+                                        $fefoService->deductFefoLots(
+                                            (int) $boutique_id,
+                                            $lineProduitId,
+                                            $needed,
+                                            $fefoCfg['expired_sale_policy'] !== 'block'
+                                        );
+                                    }
+                                }
+                                $stock->quantite = max(0, round((float) $stock->quantite - $needed, 3));
+                                if ((float) $stock->quantite_reserve > $stock->quantite) {
+                                    $stock->quantite_reserve = $stock->quantite;
+                                }
+                                $stock->save();
+                            } else {
+                                // Retour / réduction de quantité : réintégrer en stock
+                                if ($stock) {
+                                    $stock->quantite = round((float) $stock->quantite + $diffStock, 3);
+                                    $stock->save();
+                                }
+                            }
+                        }
 
-                if ($nouvelleQte <= 0) {
-                    $detailVente->delete();
-                } else {
-                    $detailVente->quantite = $nouvelleQte;
-                    $detailVente->prix_unitaire = $nouveauPrixU ?? $detailVente->prix_unitaire;
-                    $detailVente->remise = $nouvelleRemiseLigne;
+                        if ($diffStock != 0 || $diffRemise != 0 || $diffPrix != 0) {
+                            if (!$stock) {
+                                $stock = Stock::where('produit_id', $lineProduitId)
+                                    ->where('boutique_id', $boutique_id)
+                                    ->first();
+                            }
+                            $histPrixAchat = Inventaire::where('vente_id', $vente->id)
+                                ->where('produit_id', $lineProduitId)
+                                ->where('type', 'retrait')
+                                ->value('prix_achat');
+                            $prixAchatHistorique = $histPrixAchat !== null ? (float) $histPrixAchat : ($stock ? (float) $stock->prix_achat : 0);
 
-                    // Recalculate item surplus
-                    $surplusUnit = (float) ($detailVente->surplus_unitaire ?? 0);
-                    if ($surplusUnit > 0) {
-                        $detailVente->surplus = $surplusUnit * $nouvelleQte;
-                    } else {
-                        $basePrice = (float) ($detailVente->prix_base ?? $detailVente->prix_unitaire);
-                        if ($detailVente->prix_unitaire > $basePrice) {
-                            $detailVente->surplus_unitaire = $detailVente->prix_unitaire - $basePrice;
-                            $detailVente->surplus = $detailVente->surplus_unitaire * $nouvelleQte;
+                            $remiseAudit = $diffRemise + ($diffPrix * $nouvelleQte);
+                            $itemSurplusUnit = (float) ($detailVente->surplus_unitaire ?? 0);
+
+                            Inventaire::create([
+                                'produit_id' => $lineProduitId,
+                                'boutique_id' => $boutique_id,
+                                'user_id' => $user->id,
+                                'vente_id' => $vente->id,
+                                'quantite' => abs($diffStock),
+                                'type' => $diffStock >= 0 ? 'ajout' : 'retrait',
+                                'prix_achat' => $prixAchatHistorique,
+                                'prix_vente' => $nouveauPrixU ?? $detailVente->prix_unitaire,
+                                'remise' => $remiseAudit,
+                                'surplus' => max(0, $difference * $itemSurplusUnit),
+                                'description' => ($diffStock > 0 ? 'Retour Client (Audit)' : ($diffStock < 0 ? 'Ajustement Vente (+qté)' : 'Correction Prix/Remise')) . ' sur Vente #' . $venteId,
+                                'date' => $effectiveDate,
+                            ]);
                         }
                     }
 
-                    $detailVente->montant = $detailVente->prix_unitaire * $nouvelleQte;
-                    $detailVente->montant_total = $detailVente->montant;
-                    $detailVente->montant_paye = $detailVente->montant - $nouvelleRemiseLigne;
-                    $detailVente->save();
-                    
-                    $nouveauMontantBrut += $detailVente->montant;
+                    if ($nouvelleQte <= 0) {
+                        $detailVente->delete();
+                    } else {
+                        if (isset($produitData['designation']) && trim((string) $produitData['designation']) !== '') {
+                            $detailVente->designation = trim((string) $produitData['designation']);
+                        }
+                        $detailVente->quantite = $nouvelleQte;
+                        $detailVente->quantite_restante = $nouvelleQte;
+                        $detailVente->prix_unitaire = $nouveauPrixU ?? $detailVente->prix_unitaire;
+                        $detailVente->remise = $nouvelleRemiseLigne;
+
+                        $surplusUnit = (float) ($detailVente->surplus_unitaire ?? 0);
+                        if ($surplusUnit > 0) {
+                            $detailVente->surplus = round($surplusUnit * $nouvelleQte, 2);
+                        } else {
+                            $basePrice = (float) ($detailVente->prix_base ?? $detailVente->prix_unitaire);
+                            if ($detailVente->prix_unitaire > $basePrice) {
+                                $detailVente->surplus_unitaire = round($detailVente->prix_unitaire - $basePrice, 2);
+                                $detailVente->surplus = round($detailVente->surplus_unitaire * $nouvelleQte, 2);
+                            } else {
+                                $detailVente->surplus = 0;
+                            }
+                        }
+
+                        $detailVente->montant = round($detailVente->prix_unitaire * $nouvelleQte, 2);
+                        $detailVente->montant_total = $detailVente->montant;
+                        $detailVente->montant_paye = max(0, $detailVente->montant - $nouvelleRemiseLigne);
+                        $detailVente->save();
+
+                        $nouveauMontantBrut += $detailVente->montant;
+                    }
+                } else {
+                    // NOUVEL article ajouté dans le modal retour / rectification
+                    if ($nouvelleQte <= 0) {
+                        continue;
+                    }
+                    $prixU = $nouveauPrixU ?? 0.0;
+                    $montantLigne = round($prixU * $nouvelleQte, 2);
+                    $refLibre = isset($produitData['reference_libre']) && trim((string) $produitData['reference_libre']) !== ''
+                        ? trim((string) $produitData['reference_libre'])
+                        : null;
+
+                    if ($isHorsStock) {
+                        $designation = trim((string) ($produitData['designation'] ?? ($produitData['nom'] ?? '')));
+                        if ($designation === '') {
+                            throw new \Exception("La désignation est requise pour un article hors stock.");
+                        }
+                        $prixAchatU = max(0, round((float) ($produitData['prix_achat_unitaire'] ?? ($produitData['prix_achat'] ?? 0)), 2));
+
+                        DetailVente::create([
+                            'vente_id' => $vente->id,
+                            'produit_id' => null,
+                            'designation' => $designation,
+                            'reference_libre' => $refLibre,
+                            'prix_achat_unitaire' => $prixAchatU,
+                            'quantite' => $nouvelleQte,
+                            'quantite_restante' => $nouvelleQte,
+                            'prix_base' => $prixU,
+                            'surplus_unitaire' => 0,
+                            'surplus' => 0,
+                            'prix_unitaire' => $prixU,
+                            'montant' => $montantLigne,
+                            'remise' => $nouvelleRemiseLigne,
+                            'montant_total' => $montantLigne,
+                            'montant_paye' => max(0, $montantLigne - $nouvelleRemiseLigne),
+                            'unite_vente' => $produitData['unite_vente'] ?? 'Unité',
+                            'quantite_conditionnement' => 1,
+                            'mode_tarif' => $produitData['mode_tarif'] ?? 'detail',
+                        ]);
+                    } else {
+                        $produitModel = Produit::findOrFail($produitId);
+                        $facteur = max(0.001, (float) ($produitData['facteur_conversion'] ?? ($produitData['quantite_conditionnement'] ?? 1)));
+                        $qteStock = round($nouvelleQte * $facteur, 3);
+
+                        $stock = Stock::where('produit_id', $produitId)
+                            ->where('boutique_id', $boutique_id)
+                            ->lockForUpdate()
+                            ->first();
+                        $dispo = $stock ? (float) $stock->quantite_disponible : 0.0;
+                        if (!$stock || ($dispo + 0.0005) < $qteStock) {
+                            throw new \Exception("Stock insuffisant pour {$produitModel->nom} (disponible : {$dispo}).");
+                        }
+
+                        $numeroLot = null;
+                        $datePeremption = null;
+                        if ($fefoCfg['active']) {
+                            $fefoService->checkExpiredPolicy(
+                                (int) $boutique_id,
+                                $produitId,
+                                $qteStock,
+                                $fefoCfg,
+                                $allowExpiredOverride,
+                                $isAdminForOverride,
+                                $produitModel->nom
+                            );
+                            if ($fefoCfg['enable_lots_fefo']) {
+                                $fefoDeduct = $fefoService->deductFefoLots(
+                                    (int) $boutique_id,
+                                    $produitId,
+                                    $qteStock,
+                                    $fefoCfg['expired_sale_policy'] !== 'block'
+                                );
+                                $numeroLot = $fefoDeduct['numero_lot'] ?? null;
+                                $datePeremption = $fefoDeduct['date_expiration'] ?? null;
+                            }
+                        }
+
+                        $stock->quantite = max(0, round((float) $stock->quantite - $qteStock, 3));
+                        if ((float) $stock->quantite_reserve > $stock->quantite) {
+                            $stock->quantite_reserve = $stock->quantite;
+                        }
+                        $stock->save();
+
+                        $basePrice = (float) ($stock->prix_vente ?? $prixU);
+                        $surplusU = max(0, round($prixU - $basePrice, 2));
+                        $surplusLigne = round($surplusU * $nouvelleQte, 2);
+                        $designation = trim((string) ($produitData['designation'] ?? '')) ?: $produitModel->nom;
+
+                        DetailVente::create([
+                            'vente_id' => $vente->id,
+                            'produit_id' => $produitId,
+                            'designation' => $designation,
+                            'reference_libre' => $refLibre,
+                            'quantite' => $nouvelleQte,
+                            'quantite_restante' => $nouvelleQte,
+                            'prix_base' => $basePrice,
+                            'surplus_unitaire' => $surplusU,
+                            'surplus' => $surplusLigne,
+                            'prix_unitaire' => $prixU,
+                            'montant' => $montantLigne,
+                            'remise' => $nouvelleRemiseLigne,
+                            'montant_total' => $montantLigne,
+                            'montant_paye' => max(0, $montantLigne - $nouvelleRemiseLigne),
+                            'unite_vente' => $produitData['unite_vente'] ?? ($produitModel->unite_base ?? 'Unité'),
+                            'quantite_conditionnement' => $facteur,
+                            'mode_tarif' => $produitData['mode_tarif'] ?? 'detail',
+                            'numero_lot' => $numeroLot,
+                            'date_peremption' => $datePeremption,
+                        ]);
+
+                        Inventaire::create([
+                            'produit_id' => $produitId,
+                            'boutique_id' => $boutique_id,
+                            'user_id' => $user->id,
+                            'vente_id' => $vente->id,
+                            'quantite' => $qteStock,
+                            'type' => 'retrait',
+                            'prix_achat' => (float) ($stock->prix_achat ?? 0),
+                            'prix_vente' => $prixU,
+                            'remise' => $nouvelleRemiseLigne,
+                            'surplus' => $surplusLigne,
+                            'description' => "Ajout article sur Vente #{$venteId}",
+                            'date' => $effectiveDate,
+                        ]);
+                    }
+
+                    $nouveauMontantBrut += $montantLigne;
                 }
             }
 
+            // Lignes existantes totalement retirées du tableau (non présentes dans $handledDetailIds)
+            foreach ($existingDetails as $existingId => $removedDetail) {
+                if (in_array($existingId, $handledDetailIds, true)) {
+                    continue;
+                }
+                if ($removedDetail->produit_id) {
+                    $facteur = max(0.001, (float) ($removedDetail->quantite_conditionnement ?? 1));
+                    $qteRestaurer = round((float) $removedDetail->quantite * $facteur, 3);
+                    $stock = Stock::where('produit_id', $removedDetail->produit_id)
+                        ->where('boutique_id', $boutique_id)
+                        ->lockForUpdate()
+                        ->first();
+                    if ($stock) {
+                        $stock->quantite = round((float) $stock->quantite + $qteRestaurer, 3);
+                        $stock->save();
+                    }
+                    $histPrixAchat = Inventaire::where('vente_id', $vente->id)
+                        ->where('produit_id', $removedDetail->produit_id)
+                        ->where('type', 'retrait')
+                        ->value('prix_achat');
+                    Inventaire::create([
+                        'produit_id' => $removedDetail->produit_id,
+                        'boutique_id' => $boutique_id,
+                        'user_id' => $user->id,
+                        'vente_id' => $vente->id,
+                        'quantite' => $qteRestaurer,
+                        'type' => 'ajout',
+                        'prix_achat' => $histPrixAchat !== null ? (float) $histPrixAchat : ($stock ? (float) $stock->prix_achat : 0),
+                        'prix_vente' => (float) $removedDetail->prix_unitaire,
+                        'remise' => (float) ($removedDetail->remise ?? 0),
+                        'surplus' => (float) ($removedDetail->surplus ?? 0),
+                        'description' => "Retour Client (Audit) sur Vente #{$venteId}",
+                        'date' => $effectiveDate,
+                    ]);
+                }
+                $removedDetail->delete();
+            }
+
             // Delta for the Global Extra Reduction
-            $ancienneRemiseTotale = (float)$vente->remise;
+            $ancienneRemiseTotale = (float) $vente->remise;
             $diffRemiseGlobale = $ancienneRemiseTotale - $nouvelleRemiseTotale;
 
             if ($diffRemiseGlobale != 0) {
@@ -221,29 +475,28 @@ class VenteController extends Controller
                     'remise' => $diffRemiseGlobale,
                     'surplus' => 0,
                     'description' => 'Ajustement Remise Globale (Audit Vente #' . $venteId . ')',
-                    'date' => now()
+                    'date' => $effectiveDate,
                 ]);
             }
 
             // Recalculate Global Sale Total and Surplus
-            $montantFinalApresRemise = max(0, $nouveauMontantBrut - $nouvelleRemiseTotale);
+            $montantFinalApresRemise = max(0, round($nouveauMontantBrut - $nouvelleRemiseTotale, 2));
             $nouveauSurplusTotal = (float) DetailVente::where('vente_id', $venteId)->sum('surplus');
+            $newFactureStatut = 'payée';
 
             if ($nouveauMontantBrut <= 0) {
-                // SYSCOHADA : Contre-passation de la vente totalement retournée / annulée AVANT remise à zéro
                 app(\App\Services\ComptaService::class)->enregistrerAnnulationVente($vente);
 
-                // Total cancellation logic...
                 if ($vente->type_paiement == 'credit') {
                     $credits = PaiementCredit::where('vente_id', $venteId)->get();
-                    $montant_total_paye = (float)$credits->sum('montant') + (float)($vente->montant_avance ?? 0);
+                    $montant_total_paye = (float) $credits->sum('montant') + (float) ($vente->montant_avance ?? 0);
                     if ($montant_total_paye > 0) {
                         $refundExpense = Expense::create([
                             'type' => "Remboursement Retour",
                             'boutique_id' => $boutique_id,
                             'user_id' => $user->id,
                             'montant' => $montant_total_paye,
-                            'date' => now()->format('Y-m-d'),
+                            'date' => $effectiveDate,
                             'description' => "Remboursement suite au retour complet de la vente #" . $venteId,
                         ]);
                         app(\App\Services\ComptaService::class)->enregistrerDepense($refundExpense);
@@ -257,11 +510,12 @@ class VenteController extends Controller
                 $vente->remise = 0;
                 $vente->surplus = 0;
                 $vente->save();
+                $newFactureStatut = 'annulée';
             } else {
                 if ($vente->type_paiement == 'credit') {
-                    $ancienNet = $vente->montant_total;
+                    $ancienNet = (float) $vente->montant_total;
                     $valeurRetour = $ancienNet - $montantFinalApresRemise;
-                    $ancienRestant = $vente->montant_restant;
+                    $ancienRestant = (float) $vente->montant_restant;
 
                     if ($valeurRetour > $ancienRestant) {
                         $surplusRemb = $valeurRetour - $ancienRestant;
@@ -270,23 +524,23 @@ class VenteController extends Controller
                             'boutique_id' => $boutique_id,
                             'user_id' => $user->id,
                             'montant' => $surplusRemb,
-                            'date' => now()->format('Y-m-d'),
+                            'date' => $effectiveDate,
                             'description' => "Remboursement surplus audit sur vente #" . $venteId,
                         ]);
                         app(\App\Services\ComptaService::class)->enregistrerDepense($refundExpense);
                         $vente->montant_restant = 0;
                         $vente->statut = 'payee';
                     } else {
-                        $vente->montant_restant = $ancienRestant - $valeurRetour;
-                        if ($vente->montant_restant <= 0) $vente->statut = 'payee';
+                        $vente->montant_restant = max(0, round($ancienRestant - $valeurRetour, 2));
+                        $vente->statut = ($vente->montant_restant <= 0) ? 'payee' : 'credit';
                     }
+                    $newFactureStatut = ($vente->montant_restant > 0) ? 'en attente' : 'payée';
                 }
                 $vente->montant_total = $montantFinalApresRemise;
                 $vente->remise = $nouvelleRemiseTotale;
                 $vente->surplus = $nouveauSurplusTotal;
                 $vente->save();
 
-                // SYSCOHADA : Régularisation comptable immédiate de la vente rectifiée
                 app(\App\Services\ComptaService::class)->enregistrerCorrectionVente(
                     $vente,
                     $ancienMontantTotal,
@@ -296,13 +550,32 @@ class VenteController extends Controller
                 );
             }
 
+            // Synchroniser les factures associées (montant, date, statut)
+            $factureIds = FactureVente::where('vente_id', $venteId)->pluck('facture_id');
+            if ($factureIds->isNotEmpty()) {
+                Facture::whereIn('id', $factureIds)->update([
+                    'montant_total' => $montantFinalApresRemise,
+                    'date_facturation' => $vente->date_vente,
+                    'statut' => $newFactureStatut,
+                ]);
+            }
+
             DB::commit();
-            BoutiqueCacheService::bump($boutique_id, ['ventes', 'produits', 'dashboard']);
+            BoutiqueCacheService::bump($boutique_id, ['ventes', 'produits', 'dashboard', 'clients']);
+            \App\Services\AuditLogService::record('ventes', 'update', "Rectification de la vente #{$vente->id} (nouveau montant : {$montantFinalApresRemise})", [
+                'boutique_id' => (int) $boutique_id,
+                'entity_type' => 'Vente',
+                'entity_id' => $vente->id,
+                'new_values' => ['montant_total' => $montantFinalApresRemise, 'date_vente' => $vente->date_vente],
+            ]);
 
             return response()->json([
                 'message' => 'Vente rectifiée avec succès et comptabilisée',
                 'nouveau_montant' => $montantFinalApresRemise,
-                'nouveau_surplus' => $nouveauSurplusTotal
+                'nouveau_surplus' => $nouveauSurplusTotal,
+                'date_vente' => $vente->date_vente,
+                'facture_id' => $factureIds->first(),
+                'vente' => $vente->fresh(['client', 'detailVentes.produit', 'user']),
             ], 200);
         } catch (\Exception $e) {
             DB::rollBack();
@@ -385,6 +658,11 @@ class VenteController extends Controller
         $vente->surplus = 0;
         $vente->save();
         BoutiqueCacheService::bump($boutique_id, ['ventes', 'produits', 'dashboard']);
+        \App\Services\AuditLogService::record('ventes', 'cancel', "Annulation de la vente #{$vente->id}", [
+            'boutique_id' => (int) $boutique_id,
+            'entity_type' => 'Vente',
+            'entity_id' => $vente->id,
+        ]);
 
         return response()->json(['message' => 'Vente annulée avec succès'], 200);
     }
@@ -505,6 +783,11 @@ class VenteController extends Controller
 
             DB::commit();
             BoutiqueCacheService::bump($boutique_id, ['ventes', 'produits', 'dashboard', 'clients']);
+            \App\Services\AuditLogService::record('ventes', 'cancel', "Annulation complète de la vente #{$vente->id}", [
+                'boutique_id' => (int) $boutique_id,
+                'entity_type' => 'Vente',
+                'entity_id' => $vente->id,
+            ]);
             return response()->json(["message" => "Vente Annulée avec succès"], 200);
         } catch (\Exception $e) {
             DB::rollBack();
@@ -535,11 +818,14 @@ class VenteController extends Controller
         $endDate = trim((string) $request->input('end_date', ''));
         $annee = trim((string) $request->input('annee', ''));
         $search = trim((string) $request->input('search', ''));
+        $vendeurFilter = trim((string) $request->input('vendeur_id', ''));
+        $moyenFilter = strtolower(trim((string) $request->input('moyen_paiement', '')));
         $includeVolee = $request->boolean('include_volee', false);
 
         $query = Vente::with([
             'detailVentes.produit',
             'user',
+            'personnel',
             'client',
             'bonEnlevement.entrepot',
         ])->where('boutique_id', $boutiqueId);
@@ -558,6 +844,58 @@ class VenteController extends Controller
             $query->whereIn('statut', ['validee', 'payee', 'credit']);
         }
 
+        if ($vendeurFilter !== '') {
+            if (str_starts_with($vendeurFilter, 'user:')) {
+                $uid = (int) substr($vendeurFilter, 5);
+                if ($uid > 0) {
+                    $query->where('user_id', $uid);
+                }
+            } elseif (str_starts_with($vendeurFilter, 'personnel:')) {
+                $pid = (int) substr($vendeurFilter, 10);
+                if ($pid > 0) {
+                    $pers = \App\Models\Personnel::where('boutique_id', $boutiqueId)->find($pid);
+                    $query->where(function ($vq) use ($pid, $pers) {
+                        $vq->where('personnel_id', $pid);
+                        if ($pers && $pers->user_id) {
+                            $vq->orWhere(function ($q2) use ($pers) {
+                                $q2->whereNull('personnel_id')->where('user_id', $pers->user_id);
+                            });
+                        }
+                    });
+                }
+            } elseif (ctype_digit($vendeurFilter)) {
+                $query->where('user_id', (int) $vendeurFilter);
+            }
+        }
+
+        if ($moyenFilter !== '') {
+            if ($moyenFilter === 'credit') {
+                $query->where(function ($mq) {
+                    $mq->where('statut', 'credit')
+                        ->orWhere('type_paiement', 'credit')
+                        ->orWhere('moyen_paiement', 'credit')
+                        ->orWhere('details_paiement->credit', '>', 0);
+                });
+            } elseif ($moyenFilter === 'especes') {
+                $query->where(function ($mq) {
+                    $mq->whereIn('moyen_paiement', ['especes', 'espece', 'cash', 'contant', 'comptant'])
+                        ->orWhere(function ($sub) {
+                            $sub->whereNull('moyen_paiement')
+                                ->where('statut', '!=', 'credit')
+                                ->where('type_paiement', '!=', 'credit');
+                        })
+                        ->orWhere('details_paiement->especes', '>', 0);
+                });
+            } elseif ($moyenFilter === 'mixte') {
+                $query->where('moyen_paiement', 'mixte');
+            } else {
+                $query->where(function ($mq) use ($moyenFilter) {
+                    $mq->where('moyen_paiement', $moyenFilter)
+                        ->orWhere("details_paiement->{$moyenFilter}", '>', 0);
+                });
+            }
+        }
+
         if ($startDate !== '' && preg_match('/^\d{4}-\d{2}-\d{2}/', $startDate)) {
             $query->whereDate('date_vente', '>=', substr($startDate, 0, 10));
         }
@@ -572,6 +910,9 @@ class VenteController extends Controller
 
         if ($search !== '') {
             $cleanId = ltrim($search, '#0');
+            if (preg_match('/^(?:FAC|PRO|CRD|BL)[-\s]*(?:\d{4}[-\s]*)?0*(\d+)$/i', $search, $matches)) {
+                $cleanId = $matches[1];
+            }
             $query->where(function ($q) use ($search, $cleanId) {
                 $q->where('id', 'like', "%{$search}%")
                     ->orWhereHas('client', fn ($c) => $c->where('nom', 'like', "%{$search}%")->orWhere('telephone', 'like', "%{$search}%"))
@@ -686,8 +1027,40 @@ class VenteController extends Controller
             $montantFacture += $total;
             $montantAcquis += $acq;
 
-            $mode = trim((string) ($v->moyen_paiement ?: ($estCredit ? 'Crédit' : 'Espèces')));
-            $parMoyen[$mode] = ($parMoyen[$mode] ?? 0) + $acq;
+            $rawMode = strtolower(trim((string) ($v->moyen_paiement ?: ($estCredit ? 'credit' : 'especes'))));
+            $details = is_array($v->details_paiement) ? $v->details_paiement : [];
+            if ($rawMode === 'mixte' && !empty($details)) {
+                foreach ($details as $mk => $mv) {
+                    $amt = (float) $mv;
+                    if ($amt > 0) {
+                        $label = match (strtolower((string) $mk)) {
+                            'especes', 'espece', 'cash', 'contant', 'comptant' => 'Espèces',
+                            'wave' => 'Wave',
+                            'orange_money' => 'Orange Money',
+                            'moov_money' => 'Moov Money',
+                            'carte' => 'Carte Bancaire',
+                            'virement' => 'Virement',
+                            'cheque' => 'Chèque',
+                            'credit' => 'Crédit',
+                            default => ucfirst(str_replace('_', ' ', (string) $mk)),
+                        };
+                        $parMoyen[$label] = ($parMoyen[$label] ?? 0) + $amt;
+                    }
+                }
+            } else {
+                $label = match ($rawMode) {
+                    'especes', 'espece', 'cash', 'contant', 'comptant' => 'Espèces',
+                    'wave' => 'Wave',
+                    'orange_money' => 'Orange Money',
+                    'moov_money' => 'Moov Money',
+                    'carte' => 'Carte Bancaire',
+                    'virement' => 'Virement',
+                    'cheque' => 'Chèque',
+                    'credit' => 'Crédit',
+                    default => ucfirst(str_replace('_', ' ', $rawMode)),
+                };
+                $parMoyen[$label] = ($parMoyen[$label] ?? 0) + ($rawMode === 'credit' ? $total : $acq);
+            }
 
             if ($canSeeProfit) {
                 $cout = (float) ($v->cout_achat_total ?? 0);
@@ -714,6 +1087,70 @@ class VenteController extends Controller
             'taux_marge' => $canSeeProfit ? $tauxMarge : null,
             'par_moyen_paiement' => $parMoyen,
         ];
+    }
+
+    /**
+     * Liste des vendeurs (comptes utilisateurs ayant vendu + personnel vendeur) pour le filtre de l'historique.
+     */
+    public function historiqueVendeurs(Request $request)
+    {
+        $boutiqueId = (int) $this->getBoutiqueId();
+        $result = [];
+        $linkedUserIds = [];
+
+        $personnels = \App\Models\Personnel::where('boutique_id', $boutiqueId)
+            ->orderByDesc('actif')
+            ->orderBy('nom')
+            ->get(['id', 'nom', 'fonction', 'user_id', 'actif']);
+
+        foreach ($personnels as $p) {
+            if ($p->user_id) {
+                $linkedUserIds[] = (int) $p->user_id;
+            }
+            if (in_array($p->fonction, ['vendeur', 'vendeur_livreur', 'caissier', 'autre'], true)) {
+                $result[] = [
+                    'key' => 'personnel:' . $p->id,
+                    'id' => $p->id,
+                    'type' => 'personnel',
+                    'nom' => $p->nom,
+                    'fonction' => $p->fonction,
+                    'user_id' => $p->user_id,
+                    'actif' => (bool) $p->actif,
+                ];
+            }
+        }
+
+        $saleUserIds = Vente::where('boutique_id', $boutiqueId)
+            ->whereNotNull('user_id')
+            ->distinct()
+            ->pluck('user_id')
+            ->all();
+
+        $shopUsers = \App\Models\User::where(function ($q) use ($boutiqueId, $saleUserIds) {
+            $q->where('boutique_id', $boutiqueId);
+            if (!empty($saleUserIds)) {
+                $q->orWhereIn('id', $saleUserIds);
+            }
+        })
+            ->orderBy('name')
+            ->get(['id', 'name', 'role']);
+
+        foreach ($shopUsers as $u) {
+            if (in_array((int) $u->id, $linkedUserIds, true)) {
+                continue;
+            }
+            $result[] = [
+                'key' => 'user:' . $u->id,
+                'id' => $u->id,
+                'type' => 'user',
+                'nom' => $u->name,
+                'fonction' => $u->role,
+                'user_id' => $u->id,
+                'actif' => true,
+            ];
+        }
+
+        return response()->json($result, 200);
     }
 
     public function getProformas(Request $request)
@@ -788,6 +1225,9 @@ class VenteController extends Controller
 
         if ($search !== '') {
             $cleanId = ltrim($search, '#0');
+            if (preg_match('/^(?:FAC|PRO|CRD|BL)[-\s]*(?:\d{4}[-\s]*)?0*(\d+)$/i', $search, $matches)) {
+                $cleanId = $matches[1];
+            }
             $query->where(function ($q) use ($search, $cleanId) {
                 $q->where('id', 'like', "%{$search}%")
                     ->orWhereHas('client', fn ($c) => $c->where('nom', 'like', "%{$search}%")->orWhere('telephone', 'like', "%{$search}%"))
@@ -1941,6 +2381,12 @@ class VenteController extends Controller
 
             DB::commit();
             BoutiqueCacheService::bump($boutique_id, ['ventes', 'produits', 'dashboard', 'clients']);
+            \App\Services\AuditLogService::record('ventes', 'create', "Nouvelle vente #{$vente->id} ({$vente->montant_total})", [
+                'boutique_id' => (int) $boutique_id,
+                'entity_type' => 'Vente',
+                'entity_id' => $vente->id,
+                'new_values' => ['montant_total' => $vente->montant_total, 'mode_paiement' => $vente->mode_paiement],
+            ]);
             if ($enlevementAutreDepot && $entrepotEnlevementId) {
                 BoutiqueCacheService::bump($entrepotEnlevementId, ['produits', 'dashboard']);
             }
@@ -2409,6 +2855,11 @@ class VenteController extends Controller
 
             DB::commit();
             BoutiqueCacheService::bump($boutique_id, ['ventes', 'produits', 'dashboard', 'clients']);
+            \App\Services\AuditLogService::record('ventes', 'convert', "Conversion pro-forma en vente #{$vente->id} ({$vente->montant_total})", [
+                'boutique_id' => (int) $boutique_id,
+                'entity_type' => 'Vente',
+                'entity_id' => $vente->id,
+            ]);
             return response()->json([
                 'message' => 'Conversion réussie',
                 'venteID' => $vente->id,
