@@ -21,6 +21,9 @@ class SuiviLivraison extends Model
         'total_quantite_nette',
         'total_annulations',
         'statut',
+        'vente_id',
+        'converted_at',
+        'converted_by',
     ];
 
     protected $casts = [
@@ -28,6 +31,7 @@ class SuiviLivraison extends Model
         'total_montant' => 'float',
         'total_quantite_nette' => 'float',
         'total_annulations' => 'float',
+        'converted_at' => 'datetime',
     ];
 
     public function boutique()
@@ -38,6 +42,11 @@ class SuiviLivraison extends Model
     public function user()
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function vente()
+    {
+        return $this->belongsTo(Vente::class, 'vente_id');
     }
 
     public function lignes()

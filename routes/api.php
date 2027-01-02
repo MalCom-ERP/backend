@@ -124,6 +124,7 @@ Route::middleware(['auth:sanctum', 'check.user.active', 'check.boutique.active']
         Route::get('suivi-livraisons/{id}', [App\Http\Controllers\PersonnelController::class, 'suiviShow'])->whereNumber('id');
         Route::put('suivi-livraisons/{id}', [App\Http\Controllers\PersonnelController::class, 'suiviUpdate'])->whereNumber('id');
         Route::delete('suivi-livraisons/{id}', [App\Http\Controllers\PersonnelController::class, 'suiviDestroy'])->whereNumber('id');
+        Route::post('suivi-livraisons/{id}/convert-to-sale', [App\Http\Controllers\PersonnelController::class, 'convertSuiviToSale'])->whereNumber('id');
         // Years (Annees)
         Route::get('anneeVente', [AnneeController::class, 'index']);
         Route::post('anneeVente', [AnneeController::class, 'store']);

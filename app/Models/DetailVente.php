@@ -13,6 +13,7 @@ class DetailVente extends Model
     protected $casts = [
         'quantite' => 'float',
         'quantite_restante' => 'float',
+        'quantite_annulee' => 'float',
         'quantite_conditionnement' => 'float',
         'prix_unitaire' => 'float',
         'prix_achat_unitaire' => 'float',
@@ -34,6 +35,21 @@ class DetailVente extends Model
     public function produit()
     {
         return $this->belongsTo(Produit::class);
+    }
+
+    public function vendeur()
+    {
+        return $this->belongsTo(Personnel::class, 'vendeur_id');
+    }
+
+    public function livreur()
+    {
+        return $this->belongsTo(Personnel::class, 'livreur_id');
+    }
+
+    public function suiviLigne()
+    {
+        return $this->belongsTo(SuiviLivraisonLigne::class, 'suivi_livraison_ligne_id');
     }
     // On definit la relation entre les details de vente et les produits
     public function scopeTopVente($query)

@@ -2,6 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Client;
+use App\Models\DetailVente;
+use App\Models\Facture;
+use App\Models\FactureVente;
 use App\Models\Inventaire;
 use App\Models\Personnel;
 use App\Models\Produit;
@@ -10,6 +14,8 @@ use App\Models\SuiviLivraison;
 use App\Models\SuiviLivraisonLigne;
 use App\Models\User;
 use App\Models\Vente;
+use App\Services\AuditLogService;
+use App\Services\BoutiqueCacheService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -207,7 +213,12 @@ class PersonnelController extends Controller
     public function suiviIndex(Request $request)
     {
         $boutiqueId = (int) $this->getBoutiqueId();
-        $query = SuiviLivraison::with(['lignes.vendeur:id,nom,fonction', 'lignes.livreur:id,nom,fonction', 'user:id,name'])
+        $query = SuiviLivraison::with([
+                'lignes.vendeur:id,nom,fonction',
+                'lignes.livreur:id,nom,fonction',
+                'user:id,name',
+                'vente:id,statut,montant_total,date_vente,type_paiement',
+            ])
             ->where('boutique_id', $boutiqueId);
 
         if ($request->filled('start_date') && preg_match('/^\d{4}-\d{2}-\d{2}/', (string) $request->input('start_date'))) {
@@ -252,7 +263,12 @@ class PersonnelController extends Controller
     public function suiviShow(int $id)
     {
         $boutiqueId = (int) $this->getBoutiqueId();
-        $suivi = SuiviLivraison::with(['lignes.vendeur:id,nom,fonction', 'lignes.livreur:id,nom,fonction', 'user:id,name'])
+        $suivi = SuiviLivraison::with([
+                'lignes.vendeur:id,nom,fonction',
+                'lignes.livreur:id,nom,fonction',
+                'user:id,name',
+                'vente:id,statut,montant_total,date_vente,type_paiement',
+            ])
             ->where('boutique_id', $boutiqueId)
             ->findOrFail($id);
 
@@ -308,7 +324,12 @@ class PersonnelController extends Controller
     public function suiviUpdate(Request $request, int $id)
     {
         $boutiqueId = (int) $this->getBoutiqueId();
-        $suivi = SuiviLivraison::where('boutique_id', $boutiqueId)->findOrFail($id);
+        $suivi = SuiviLivraison::with('vente:id,statut')->where('boutique_id', $boutiqueId)->findOrFail($id);
+        if ($suivi->vente_id && $suivi->vente && !in_array($suivi->vente->statut, ['annulee', 'Credit annule'], true)) {
+            return response()->json([
+                'message' => "Cette feuille a déjà été convertie en vente (#{$suivi->vente_id}). Utilisez Retour Client / Annulation depuis l’Historique des Ventes pour modifier les quantités ou annuler afin de garder le stock, la comptabilité et les performances synchronisés.",
+            ], 422);
+        }
         $data = $this->validateSuiviPayload($request);
 
         $updated = DB::transaction(function () use ($suivi, $boutiqueId, $data) {
@@ -319,7 +340,12 @@ class PersonnelController extends Controller
             $suivi->lignes()->delete();
             $this->syncSuiviLignes($suivi, $boutiqueId, $data['lignes']);
 
-            return $suivi->fresh(['lignes.vendeur:id,nom,fonction', 'lignes.livreur:id,nom,fonction', 'user:id,name']);
+            return $suivi->fresh([
+                'lignes.vendeur:id,nom,fonction',
+                'lignes.livreur:id,nom,fonction',
+                'user:id,name',
+                'vente:id,statut,montant_total,date_vente,type_paiement',
+            ]);
         });
 
         return response()->json($updated, 200);
@@ -331,10 +357,330 @@ class PersonnelController extends Controller
     public function suiviDestroy(int $id)
     {
         $boutiqueId = (int) $this->getBoutiqueId();
-        $suivi = SuiviLivraison::where('boutique_id', $boutiqueId)->findOrFail($id);
+        $suivi = SuiviLivraison::with('vente:id,statut')->where('boutique_id', $boutiqueId)->findOrFail($id);
+        if ($suivi->vente_id && $suivi->vente && !in_array($suivi->vente->statut, ['annulee', 'Credit annule'], true)) {
+            return response()->json([
+                'message' => "Cette feuille est liée à la vente active #{$suivi->vente_id}. Annulez la vente depuis l’Historique des Ventes pour restaurer le stock et les écritures.",
+            ], 422);
+        }
         $suivi->delete();
 
         return response()->json(['message' => 'Feuille de suivi supprimée.'], 200);
+    }
+
+    /**
+     * Convertit directement une feuille « Tableau de suivi des articles et livraisons »
+     * en une vraie vente (déduit le stock, crée la facture, enregistre SYSCOHADA).
+     */
+    public function convertSuiviToSale(Request $request, int $id)
+    {
+        $boutiqueId = (int) $this->getBoutiqueId();
+        if (!$boutiqueId) {
+            return response()->json(['message' => 'Boutique active introuvable.'], 422);
+        }
+
+        $data = $request->validate([
+            'client_id' => 'nullable|integer',
+            'client_nom' => 'nullable|string|max:160',
+            'client_telephone' => 'nullable|string|max:40',
+            'type_paiement' => 'nullable|in:contant,comptant,credit',
+            'moyen_paiement' => 'nullable|string|max:40',
+            'montant_avance' => 'nullable|numeric|min:0',
+            'date_vente' => 'nullable|date',
+            'date_echeance' => 'nullable|date',
+        ]);
+
+        DB::beginTransaction();
+        try {
+            $suivi = SuiviLivraison::with(['lignes', 'vente:id,statut'])
+                ->where('boutique_id', $boutiqueId)
+                ->lockForUpdate()
+                ->findOrFail($id);
+
+            if ($suivi->vente_id && $suivi->vente && !in_array($suivi->vente->statut, ['annulee', 'Credit annule'], true)) {
+                DB::rollBack();
+                return response()->json([
+                    'message' => "Cette feuille a déjà été convertie en vente (#{$suivi->vente_id}).",
+                    'vente_id' => $suivi->vente_id,
+                ], 422);
+            }
+
+            $activeLines = $suivi->lignes->filter(fn ($l) => (float) $l->quantite_nette > 0)->values();
+            if ($activeLines->isEmpty()) {
+                DB::rollBack();
+                return response()->json(['message' => 'Aucune ligne avec une quantité nette positive à convertir en vente.'], 422);
+            }
+
+            // Pré-charger les produits en stock dans la boutique pour associer par produit_id ou nom exact
+            $stocksByProdId = Stock::where('boutique_id', $boutiqueId)->get()->keyBy('produit_id');
+            $prodIdByNom = [];
+            if ($stocksByProdId->isNotEmpty()) {
+                Produit::whereIn('id', $stocksByProdId->keys())
+                    ->get(['id', 'nom'])
+                    ->each(function ($prod) use (&$prodIdByNom) {
+                        $k = mb_strtolower(trim((string) $prod->nom), 'UTF-8');
+                        if ($k !== '' && !isset($prodIdByNom[$k])) {
+                            $prodIdByNom[$k] = (int) $prod->id;
+                        }
+                    });
+            }
+
+            // Résoudre produit_id et agréger les quantités requises par produit
+            $resolvedLines = [];
+            $requiredByProd = [];
+            $montantTotal = 0.0;
+
+            foreach ($activeLines as $l) {
+                $qteNette = round((float) $l->quantite_nette, 3);
+                $pu = round((float) $l->prix_unitaire, 2);
+                $montantLigne = round($qteNette * $pu, 2);
+
+                $prodId = null;
+                if ($l->produit_id && $stocksByProdId->has((int) $l->produit_id)) {
+                    $prodId = (int) $l->produit_id;
+                } else {
+                    $norm = mb_strtolower(trim((string) $l->libelle), 'UTF-8');
+                    if ($norm !== '' && isset($prodIdByNom[$norm])) {
+                        $prodId = $prodIdByNom[$norm];
+                    }
+                }
+
+                if ($prodId) {
+                    $requiredByProd[$prodId] = round(($requiredByProd[$prodId] ?? 0.0) + $qteNette, 3);
+                }
+
+                $resolvedLines[] = [
+                    'ligne' => $l,
+                    'produit_id' => $prodId,
+                    'qte_nette' => $qteNette,
+                    'prix_unitaire' => $pu,
+                    'montant' => $montantLigne,
+                ];
+                $montantTotal += $montantLigne;
+            }
+
+            // Verrouiller et vérifier les stocks avant toute écriture
+            $lockedStocks = [];
+            foreach ($requiredByProd as $prodId => $neededQty) {
+                $stock = Stock::where('boutique_id', $boutiqueId)
+                    ->where('produit_id', $prodId)
+                    ->lockForUpdate()
+                    ->first();
+                $pNom = Produit::where('id', $prodId)->value('nom') ?? "Produit #{$prodId}";
+                $dispo = $stock ? (float) $stock->quantite : 0.0;
+                if (!$stock || ($dispo + 0.0005) < $neededQty) {
+                    throw new \Exception("Stock insuffisant pour « {$pNom} » (requis : {$neededQty}, disponible : {$dispo}).");
+                }
+                $lockedStocks[$prodId] = $stock;
+            }
+
+            // Résoudre le client (boutique active, ou création rapide, ou ANONYME)
+            $clientId = null;
+            if (!empty($data['client_id'])) {
+                $client = Client::where('id', (int) $data['client_id'])
+                    ->where(function ($q) use ($boutiqueId) {
+                        $q->where('boutique_id', $boutiqueId)
+                            ->orWhereRaw("UPPER(TRIM(COALESCE(nom, ''))) = 'ANONYME'");
+                    })
+                    ->first();
+                if ($client) {
+                    $clientId = (int) $client->id;
+                }
+            }
+            if (!$clientId && !empty($data['client_nom'])) {
+                $cNom = strtoupper(trim((string) $data['client_nom']));
+                $cTel = !empty($data['client_telephone']) ? trim((string) $data['client_telephone']) : null;
+                $existingClient = Client::where('boutique_id', $boutiqueId)
+                    ->whereRaw('UPPER(TRIM(nom)) = ?', [$cNom])
+                    ->first();
+                if (!$existingClient && $cTel) {
+                    $existingClient = Client::where('boutique_id', $boutiqueId)
+                        ->where('telephone', $cTel)
+                        ->first();
+                }
+                $clientId = $existingClient
+                    ? (int) $existingClient->id
+                    : (int) Client::create([
+                        'boutique_id' => $boutiqueId,
+                        'nom' => $cNom,
+                        'telephone' => $cTel,
+                        'plafond_credit' => 0,
+                        'points_fidelite' => 0,
+                    ])->id;
+            }
+            if (!$clientId) {
+                $clientId = Client::whereRaw("UPPER(TRIM(nom)) = 'ANONYME'")->value('id');
+                if (!$clientId) {
+                    $clientId = (int) Client::create([
+                        'boutique_id' => $boutiqueId,
+                        'nom' => 'ANONYME',
+                        'plafond_credit' => 0,
+                        'points_fidelite' => 0,
+                    ])->id;
+                }
+            }
+
+            $montantTotal = round($montantTotal, 0);
+            $rawType = strtolower(trim((string) ($data['type_paiement'] ?? 'contant')));
+            $isCredit = $rawType === 'credit';
+            $typePaiement = $isCredit ? 'credit' : 'contant';
+            $moyenPaiement = trim((string) ($data['moyen_paiement'] ?? 'especes')) ?: 'especes';
+            if ($isCredit && strtolower($moyenPaiement) === 'especes' && (float) ($data['montant_avance'] ?? 0) <= 0) {
+                $moyenPaiement = 'credit';
+            }
+
+            $montantAvance = $isCredit ? min($montantTotal, max(0.0, round((float) ($data['montant_avance'] ?? 0), 0))) : $montantTotal;
+            $montantRestant = $isCredit ? max(0.0, round($montantTotal - $montantAvance, 0)) : 0.0;
+            $statutVente = ($isCredit && $montantRestant > 0) ? 'credit' : 'payee';
+            $dateVente = !empty($data['date_vente'])
+                ? Carbon::parse($data['date_vente'])->format('Y-m-d')
+                : ($suivi->date_suivi ? Carbon::parse($suivi->date_suivi)->format('Y-m-d') : now()->format('Y-m-d'));
+
+            $detailsPaiement = [];
+            if ($isCredit) {
+                if ($montantAvance > 0) {
+                    $payKey = strtolower($moyenPaiement) === 'credit' ? 'especes' : strtolower($moyenPaiement);
+                    $detailsPaiement[$payKey] = $montantAvance;
+                }
+                if ($montantRestant > 0) {
+                    $detailsPaiement['credit'] = $montantRestant;
+                }
+            } else {
+                $detailsPaiement[strtolower($moyenPaiement)] = $montantTotal;
+            }
+
+            $firstVendeurId = $activeLines->pluck('vendeur_id')->filter()->first();
+            $firstLivreurId = $activeLines->pluck('livreur_id')->filter()->first();
+            $userId = Auth::id();
+
+            $vente = Vente::create([
+                'boutique_id' => $boutiqueId,
+                'client_id' => $clientId,
+                'user_id' => $userId,
+                'personnel_id' => $firstVendeurId ? (int) $firstVendeurId : null,
+                'livreur_id' => $firstLivreurId ? (int) $firstLivreurId : null,
+                'source_type' => 'suivi_livraison',
+                'suivi_livraison_id' => $suivi->id,
+                'is_volee' => false,
+                'date_vente' => $dateVente,
+                'date_echeance' => $isCredit && !empty($data['date_echeance']) ? Carbon::parse($data['date_echeance'])->format('Y-m-d') : null,
+                'type_paiement' => $typePaiement,
+                'moyen_paiement' => $moyenPaiement,
+                'details_paiement' => $detailsPaiement,
+                'montant_total' => $montantTotal,
+                'montant_avance' => $montantAvance,
+                'montant_restant' => $montantRestant,
+                'remise' => 0,
+                'surplus' => 0,
+                'total_qte_annulee' => 0,
+                'statut' => $statutVente,
+            ]);
+
+            foreach ($resolvedLines as $row) {
+                $l = $row['ligne'];
+                $prodId = $row['produit_id'];
+                $qteNette = $row['qte_nette'];
+                $pu = $row['prix_unitaire'];
+                $montantLigne = $row['montant'];
+
+                if ($prodId && isset($lockedStocks[$prodId])) {
+                    $stock = $lockedStocks[$prodId];
+                    $stock->quantite = max(0, round((float) $stock->quantite - $qteNette, 3));
+                    if ((float) ($stock->quantite_reserve ?? 0) > $stock->quantite) {
+                        $stock->quantite_reserve = $stock->quantite;
+                    }
+                    $stock->save();
+
+                    Inventaire::create([
+                        'produit_id' => $prodId,
+                        'boutique_id' => $boutiqueId,
+                        'user_id' => $userId,
+                        'vente_id' => $vente->id,
+                        'quantite' => $qteNette,
+                        'type' => 'retrait',
+                        'prix_achat' => (float) ($stock->prix_achat ?? 0),
+                        'prix_vente' => $pu,
+                        'remise' => 0,
+                        'surplus' => 0,
+                        'description' => "Conversion Suivi {$suivi->reference} → Vente #{$vente->id}",
+                        'date' => $dateVente,
+                    ]);
+                }
+
+                DetailVente::create([
+                    'vente_id' => $vente->id,
+                    'produit_id' => $prodId,
+                    'vendeur_id' => $l->vendeur_id ?: null,
+                    'vendeur_nom' => $l->vendeur_nom ?: null,
+                    'livreur_id' => $l->livreur_id ?: null,
+                    'livreur_nom' => $l->livreur_nom ?: null,
+                    'suivi_livraison_ligne_id' => $l->id,
+                    'designation' => $l->libelle,
+                    'prix_achat_unitaire' => 0,
+                    'quantite' => $qteNette,
+                    'quantite_restante' => $qteNette,
+                    'quantite_annulee' => (float) ($l->annulation ?? 0),
+                    'prix_base' => $pu,
+                    'surplus_unitaire' => 0,
+                    'surplus' => 0,
+                    'prix_unitaire' => $pu,
+                    'montant' => $montantLigne,
+                    'remise' => 0,
+                    'montant_total' => $montantLigne,
+                    'montant_paye' => $montantLigne,
+                    'unite_vente' => 'Unité',
+                    'quantite_conditionnement' => 1,
+                    'mode_tarif' => 'detail',
+                ]);
+            }
+
+            $facture = Facture::create([
+                'client_id' => $clientId,
+                'boutique_id' => $boutiqueId,
+                'montant_total' => $montantTotal,
+                'date_facturation' => $dateVente,
+                'statut' => ($statutVente === 'credit' ? 'en attente' : 'payée'),
+                'description' => "Facture issue du Suivi {$suivi->reference}",
+            ]);
+
+            FactureVente::create([
+                'facture_id' => $facture->id,
+                'vente_id' => $vente->id,
+            ]);
+
+            app(\App\Services\ComptaService::class)->enregistrerVente($vente);
+
+            $suivi->vente_id = $vente->id;
+            $suivi->converted_at = now();
+            $suivi->converted_by = $userId;
+            $suivi->statut = 'converti';
+            $suivi->save();
+
+            DB::commit();
+            BoutiqueCacheService::bump($boutiqueId, ['ventes', 'produits', 'dashboard', 'clients']);
+            AuditLogService::record('ventes', 'convert', "Conversion de la feuille {$suivi->reference} en vente #{$vente->id} ({$montantTotal})", [
+                'boutique_id' => $boutiqueId,
+                'entity_type' => 'Vente',
+                'entity_id' => $vente->id,
+                'new_values' => ['suivi_livraison_id' => $suivi->id, 'montant_total' => $montantTotal],
+            ]);
+
+            return response()->json([
+                'message' => "Feuille {$suivi->reference} convertie en vente #{$vente->id} avec déduction du stock.",
+                'vente_id' => $vente->id,
+                'facture_id' => $facture->id,
+                'suivi' => $suivi->fresh([
+                    'lignes.vendeur:id,nom,fonction',
+                    'lignes.livreur:id,nom,fonction',
+                    'user:id,name',
+                    'vente:id,statut,montant_total,date_vente,type_paiement',
+                ]),
+                'vente' => $vente->fresh(['client', 'personnel', 'livreur', 'detailVentes.produit']),
+            ], 201);
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
     }
 
     /**
@@ -366,12 +712,14 @@ class PersonnelController extends Controller
 
         [$startDate, $endDate] = $this->resolvePeriodBounds($request);
         $details = $this->fetchPersonnelArticleDetails($boutiqueId, $personnel, $startDate, $endDate, $canSeeProfit);
+        $livraisonsDetails = $this->fetchPersonnelDeliveryDetails($boutiqueId, $personnel, $startDate, $endDate);
 
         return response()->json([
             'personnel' => $personnel,
             'period' => ['start_date' => $startDate, 'end_date' => $endDate],
             'can_see_profit' => $canSeeProfit,
             'details' => $details,
+            'livraisons_details' => $livraisonsDetails,
         ], 200);
     }
 
@@ -424,20 +772,19 @@ class PersonnelController extends Controller
             ->get()
             ->keyBy('vendeur_id');
 
-        // Pré-agrégation des livraisons (livreurs)
+        // Pré-agrégation des livraisons (livreurs) — inclut les annulations pour une traçabilité complète
         $suiviLivreurStats = SuiviLivraisonLigne::query()
             ->join('suivi_livraisons', 'suivi_livraisons.id', '=', 'suivi_livraison_lignes.suivi_livraison_id')
             ->where('suivi_livraisons.boutique_id', $boutiqueId)
-            ->where('suivi_livraisons.statut', '!=', 'annule')
             ->whereNotNull('suivi_livraison_lignes.livreur_id')
-            ->where('suivi_livraison_lignes.quantite_nette', '>', 0)
             ->when($startDate, fn ($q) => $q->whereDate('suivi_livraisons.date_suivi', '>=', $startDate))
             ->when($endDate, fn ($q) => $q->whereDate('suivi_livraisons.date_suivi', '<=', $endDate))
             ->groupBy('suivi_livraison_lignes.livreur_id')
             ->selectRaw('
                 suivi_livraison_lignes.livreur_id,
-                COUNT(*) as nb_livraisons,
-                COALESCE(SUM(suivi_livraison_lignes.quantite_nette), 0) as articles_livres
+                SUM(CASE WHEN suivi_livraisons.statut != \'annule\' AND suivi_livraison_lignes.quantite_nette > 0 THEN 1 ELSE 0 END) as nb_livraisons,
+                COALESCE(SUM(CASE WHEN suivi_livraisons.statut != \'annule\' THEN suivi_livraison_lignes.quantite_nette ELSE 0 END), 0) as articles_livres,
+                COALESCE(SUM(suivi_livraison_lignes.annulation), 0) as annulations_livraisons
             ')
             ->get()
             ->keyBy('livreur_id');
@@ -490,15 +837,19 @@ class PersonnelController extends Controller
             }
         }
 
-        // Pré-agrégation des ventes POS/Caisse sur la période
+        // Pré-agrégation des ventes POS/Caisse normales sur la période (exclut les ventes converties depuis un suivi pour éviter le double comptage)
         $ventesPos = Vente::with($canSeeProfit
-            ? ['detailVentes:id,vente_id,produit_id,quantite,quantite_conditionnement,prix_achat_unitaire']
-            : ['detailVentes:id,vente_id,quantite'])
+            ? ['detailVentes:id,vente_id,produit_id,quantite,quantite_annulee,quantite_conditionnement,prix_achat_unitaire']
+            : ['detailVentes:id,vente_id,quantite,quantite_annulee'])
             ->where('boutique_id', $boutiqueId)
-            ->whereIn('statut', ['validee', 'payee', 'credit'])
+            ->whereIn('statut', ['validee', 'payee', 'credit', 'annulee', 'Credit annule'])
+            ->where(function ($q) {
+                $q->whereNull('source_type')->orWhere('source_type', '!=', 'suivi_livraison');
+            })
+            ->whereNull('suivi_livraison_id')
             ->when($startDate, fn ($q) => $q->whereDate('date_vente', '>=', $startDate))
             ->when($endDate, fn ($q) => $q->whereDate('date_vente', '<=', $endDate))
-            ->get(['id', 'user_id', 'personnel_id', 'montant_total', 'statut', 'date_vente']);
+            ->get(['id', 'user_id', 'personnel_id', 'montant_total', 'total_qte_annulee', 'statut', 'date_vente']);
 
         if ($canSeeProfit && $ventesPos->isNotEmpty()) {
             foreach (array_chunk($ventesPos->pluck('id')->all(), 1000) as $chunk) {
@@ -518,11 +869,13 @@ class PersonnelController extends Controller
         $posByPersonnelId = [];
         $posByUserId = [];
         foreach ($ventesPos as $v) {
-            $qte = (float) $v->detailVentes->sum('quantite');
-            $montant = (float) $v->montant_total;
+            $isCancelled = in_array($v->statut, ['annulee', 'Credit annule'], true);
+            $qteAnnul = round((float) $v->detailVentes->sum('quantite_annulee') + (float) ($v->total_qte_annulee ?? 0), 3);
+            $qte = $isCancelled ? 0.0 : (float) $v->detailVentes->sum('quantite');
+            $montant = $isCancelled ? 0.0 : (float) $v->montant_total;
             $coutVente = 0.0;
 
-            if ($canSeeProfit) {
+            if ($canSeeProfit && !$isCancelled) {
                 foreach ($v->detailVentes as $d) {
                     $facteur = max(0.001, (float) ($d->quantite_conditionnement ?: 1));
                     $qteBase = round((float) $d->quantite * $facteur, 3);
@@ -536,14 +889,16 @@ class PersonnelController extends Controller
 
             if ($v->personnel_id) {
                 $pid = (int) $v->personnel_id;
-                $posByPersonnelId[$pid]['nb'] = ($posByPersonnelId[$pid]['nb'] ?? 0) + 1;
+                $posByPersonnelId[$pid]['nb'] = ($posByPersonnelId[$pid]['nb'] ?? 0) + ($isCancelled ? 0 : 1);
                 $posByPersonnelId[$pid]['articles'] = ($posByPersonnelId[$pid]['articles'] ?? 0.0) + $qte;
+                $posByPersonnelId[$pid]['annulations'] = ($posByPersonnelId[$pid]['annulations'] ?? 0.0) + $qteAnnul;
                 $posByPersonnelId[$pid]['montant'] = ($posByPersonnelId[$pid]['montant'] ?? 0.0) + $montant;
                 $posByPersonnelId[$pid]['cout'] = ($posByPersonnelId[$pid]['cout'] ?? 0.0) + $coutVente;
             } elseif ($v->user_id) {
                 $uid = (int) $v->user_id;
-                $posByUserId[$uid]['nb'] = ($posByUserId[$uid]['nb'] ?? 0) + 1;
+                $posByUserId[$uid]['nb'] = ($posByUserId[$uid]['nb'] ?? 0) + ($isCancelled ? 0 : 1);
                 $posByUserId[$uid]['articles'] = ($posByUserId[$uid]['articles'] ?? 0.0) + $qte;
+                $posByUserId[$uid]['annulations'] = ($posByUserId[$uid]['annulations'] ?? 0.0) + $qteAnnul;
                 $posByUserId[$uid]['montant'] = ($posByUserId[$uid]['montant'] ?? 0.0) + $montant;
                 $posByUserId[$uid]['cout'] = ($posByUserId[$uid]['cout'] ?? 0.0) + $coutVente;
             }
@@ -586,29 +941,31 @@ class PersonnelController extends Controller
             $nbLivraisons = (int) ($sl->nb_livraisons ?? 0);
             $articlesLivres = round((float) ($sl->articles_livres ?? 0), 3);
 
-            $pStats = $posByPersonnelId[$p->id] ?? ['nb' => 0, 'articles' => 0.0, 'montant' => 0.0, 'cout' => 0.0];
-            $uStats = $p->user_id ? ($posByUserId[(int) $p->user_id] ?? ['nb' => 0, 'articles' => 0.0, 'montant' => 0.0, 'cout' => 0.0]) : ['nb' => 0, 'articles' => 0.0, 'montant' => 0.0, 'cout' => 0.0];
+            $pStats = $posByPersonnelId[$p->id] ?? ['nb' => 0, 'articles' => 0.0, 'annulations' => 0.0, 'montant' => 0.0, 'cout' => 0.0];
+            $uStats = $p->user_id ? ($posByUserId[(int) $p->user_id] ?? ['nb' => 0, 'articles' => 0.0, 'annulations' => 0.0, 'montant' => 0.0, 'cout' => 0.0]) : ['nb' => 0, 'articles' => 0.0, 'annulations' => 0.0, 'montant' => 0.0, 'cout' => 0.0];
 
             $nbVentesPos = (int) ($pStats['nb'] + $uStats['nb']);
             $articlesPos = round((float) ($pStats['articles'] + $uStats['articles']), 3);
-            $montantPos = round((float) ($pStats['montant'] + $uStats['montant']), 2);
+            $annulsPos = round((float) (($pStats['annulations'] ?? 0.0) + ($uStats['annulations'] ?? 0.0)), 3);
+            $annulsTotal = round($annulsSuivi + $annulsPos, 3);
+            $montantPos = round((float) ($pStats['montant'] + $uStats['montant']), 0);
 
             $totalVentes = $nbVentesSuivi + $nbVentesPos;
             $totalArticles = round($articlesSuivi + $articlesPos, 3);
-            $totalMontant = round($montantSuivi + $montantPos, 2);
+            $totalMontant = round($montantSuivi + $montantPos, 0);
 
-            $coutSuivi = $canSeeProfit ? round((float) ($suiviCoutByVendeur[$p->id] ?? 0.0), 2) : null;
-            $coutPos = $canSeeProfit ? round((float) ($pStats['cout'] + $uStats['cout']), 2) : null;
-            $coutTotal = $canSeeProfit ? round($coutSuivi + $coutPos, 2) : null;
-            $beneficeSuivi = $canSeeProfit ? round($montantSuivi - $coutSuivi, 2) : null;
-            $beneficePos = $canSeeProfit ? round($montantPos - $coutPos, 2) : null;
-            $beneficeNet = $canSeeProfit ? round($totalMontant - $coutTotal, 2) : null;
+            $coutSuivi = $canSeeProfit ? round((float) ($suiviCoutByVendeur[$p->id] ?? 0.0), 0) : null;
+            $coutPos = $canSeeProfit ? round((float) ($pStats['cout'] + $uStats['cout']), 0) : null;
+            $coutTotal = $canSeeProfit ? round($coutSuivi + $coutPos, 0) : null;
+            $beneficeSuivi = $canSeeProfit ? round($montantSuivi - $coutSuivi, 0) : null;
+            $beneficePos = $canSeeProfit ? round($montantPos - $coutPos, 0) : null;
+            $beneficeNet = $canSeeProfit ? round($totalMontant - $coutTotal, 0) : null;
             $tauxMarge = $canSeeProfit ? ($totalMontant > 0 ? round(($beneficeNet / $totalMontant) * 100, 1) : 0.0) : null;
 
             $tauxCommission = (float) $p->taux_commission;
-            $salaireBase = (float) $p->salaire_base;
-            $commissionEstimee = round($totalMontant * $tauxCommission / 100, 2);
-            $totalAPayer = round($salaireBase + $commissionEstimee, 2);
+            $salaireBase = round((float) $p->salaire_base, 0);
+            $commissionEstimee = round($totalMontant * $tauxCommission / 100, 0);
+            $totalAPayer = round($salaireBase + $commissionEstimee, 0);
 
             $rows[] = [
                 'id' => $p->id,
@@ -623,11 +980,13 @@ class PersonnelController extends Controller
                 'nb_ventes_suivi' => $nbVentesSuivi,
                 'articles_vendus_suivi' => $articlesSuivi,
                 'articles_annules_suivi' => $annulsSuivi,
-                'montant_suivi' => $montantSuivi,
+                'montant_suivi' => round($montantSuivi, 0),
                 'nb_livraisons' => $nbLivraisons,
                 'articles_livres' => $articlesLivres,
                 'nb_ventes_pos' => $nbVentesPos,
                 'articles_vendus_pos' => $articlesPos,
+                'articles_annules_pos' => $annulsPos,
+                'articles_annules_total' => $annulsTotal,
                 'montant_pos' => $montantPos,
                 'total_ventes' => $totalVentes,
                 'total_articles' => $totalArticles,
@@ -649,22 +1008,22 @@ class PersonnelController extends Controller
             $synthese['total_ventes_pos'] += $nbVentesPos;
             $synthese['total_ventes'] += $totalVentes;
             $synthese['total_articles'] = round($synthese['total_articles'] + $totalArticles, 3);
-            $synthese['total_annulations'] = round($synthese['total_annulations'] + $annulsSuivi, 3);
+            $synthese['total_annulations'] = round($synthese['total_annulations'] + $annulsTotal, 3);
             $synthese['total_livraisons'] += $nbLivraisons;
-            $synthese['total_montant_suivi'] = round($synthese['total_montant_suivi'] + $montantSuivi, 2);
-            $synthese['total_montant_pos'] = round($synthese['total_montant_pos'] + $montantPos, 2);
-            $synthese['total_montant'] = round($synthese['total_montant'] + $totalMontant, 2);
+            $synthese['total_montant_suivi'] = round($synthese['total_montant_suivi'] + $montantSuivi, 0);
+            $synthese['total_montant_pos'] = round($synthese['total_montant_pos'] + $montantPos, 0);
+            $synthese['total_montant'] = round($synthese['total_montant'] + $totalMontant, 0);
             if ($canSeeProfit) {
-                $synthese['total_cout_achat_suivi'] = round($synthese['total_cout_achat_suivi'] + $coutSuivi, 2);
-                $synthese['total_cout_achat_pos'] = round($synthese['total_cout_achat_pos'] + $coutPos, 2);
-                $synthese['total_cout_achat'] = round($synthese['total_cout_achat'] + $coutTotal, 2);
-                $synthese['total_benefice_net_suivi'] = round($synthese['total_benefice_net_suivi'] + $beneficeSuivi, 2);
-                $synthese['total_benefice_net_pos'] = round($synthese['total_benefice_net_pos'] + $beneficePos, 2);
-                $synthese['total_benefice_net'] = round($synthese['total_benefice_net'] + $beneficeNet, 2);
+                $synthese['total_cout_achat_suivi'] = round($synthese['total_cout_achat_suivi'] + $coutSuivi, 0);
+                $synthese['total_cout_achat_pos'] = round($synthese['total_cout_achat_pos'] + $coutPos, 0);
+                $synthese['total_cout_achat'] = round($synthese['total_cout_achat'] + $coutTotal, 0);
+                $synthese['total_benefice_net_suivi'] = round($synthese['total_benefice_net_suivi'] + $beneficeSuivi, 0);
+                $synthese['total_benefice_net_pos'] = round($synthese['total_benefice_net_pos'] + $beneficePos, 0);
+                $synthese['total_benefice_net'] = round($synthese['total_benefice_net'] + $beneficeNet, 0);
             }
-            $synthese['total_commissions'] = round($synthese['total_commissions'] + $commissionEstimee, 2);
-            $synthese['total_salaires_base'] = round($synthese['total_salaires_base'] + $salaireBase, 2);
-            $synthese['total_a_payer'] = round($synthese['total_a_payer'] + $totalAPayer, 2);
+            $synthese['total_commissions'] = round($synthese['total_commissions'] + $commissionEstimee, 0);
+            $synthese['total_salaires_base'] = round($synthese['total_salaires_base'] + $salaireBase, 0);
+            $synthese['total_a_payer'] = round($synthese['total_a_payer'] + $totalAPayer, 0);
         }
 
         if ($canSeeProfit) {
@@ -676,10 +1035,12 @@ class PersonnelController extends Controller
         usort($rows, fn ($a, $b) => $b['total_montant'] <=> $a['total_montant'] ?: $b['total_articles'] <=> $a['total_articles']);
 
         $details = [];
+        $livraisonsDetails = [];
         $selectedPersonnel = null;
         if ($vendeurId && $personnels->count() === 1) {
             $selectedPersonnel = $personnels->first();
             $details = $this->fetchPersonnelArticleDetails($boutiqueId, $selectedPersonnel, $startDate, $endDate, $canSeeProfit);
+            $livraisonsDetails = $this->fetchPersonnelDeliveryDetails($boutiqueId, $selectedPersonnel, $startDate, $endDate);
         }
 
         return [
@@ -691,6 +1052,7 @@ class PersonnelController extends Controller
             'rows' => $rows,
             'selected_personnel' => $selectedPersonnel,
             'details' => $details,
+            'livraisons_details' => $livraisonsDetails,
         ];
     }
 
@@ -742,8 +1104,8 @@ class PersonnelController extends Controller
                 $pa = $l->produit_id
                     ? ($prixAchatByProduitId[(int) $l->produit_id] ?? 0.0)
                     : ($prixAchatByNom[mb_strtolower(trim((string) $l->libelle), 'UTF-8')] ?? 0.0);
-                $cout = round((float) $l->quantite_nette * $pa, 2);
-                $benefice = round($montant - $cout, 2);
+                $cout = round((float) $l->quantite_nette * $pa, 0);
+                $benefice = round($montant - $cout, 0);
             }
             $details[] = [
                 'date' => $l->suivi?->date_suivi ? Carbon::parse($l->suivi->date_suivi)->format('Y-m-d') : '',
@@ -764,7 +1126,11 @@ class PersonnelController extends Controller
 
         $ventesPos = Vente::with(['detailVentes.produit:id,nom', 'client:id,nom'])
             ->where('boutique_id', $boutiqueId)
-            ->whereIn('statut', ['validee', 'payee', 'credit'])
+            ->whereIn('statut', ['validee', 'payee', 'credit', 'annulee', 'Credit annule'])
+            ->where(function ($q) {
+                $q->whereNull('source_type')->orWhere('source_type', '!=', 'suivi_livraison');
+            })
+            ->whereNull('suivi_livraison_id')
             ->where(function ($q) use ($personnel) {
                 $q->where('personnel_id', $personnel->id);
                 if ($personnel->user_id) {
@@ -796,36 +1162,42 @@ class PersonnelController extends Controller
         foreach ($ventesPos as $v) {
             $dateStr = $v->date_vente ? Carbon::parse($v->date_vente)->format('Y-m-d') : '';
             $clientNom = $v->client?->nom ?: ($v->client_nom ?: 'Client de passage');
+            $isCancelledSale = in_array($v->statut, ['annulee', 'Credit annule'], true);
             foreach ($v->detailVentes as $d) {
-                $qte = (float) $d->quantite;
+                $qteActive = $isCancelledSale ? 0.0 : (float) $d->quantite;
+                $qteAnnul = (float) ($d->quantite_annulee ?? 0);
+                if ($isCancelledSale && $qteAnnul <= 0) {
+                    $qteAnnul = (float) $d->quantite;
+                }
+                $qteBrute = round($qteActive + $qteAnnul, 3);
                 $pu = (float) ($d->prix_unitaire ?? $d->prix_vendu ?? 0);
-                $remLine = (float) ($d->remise ?? 0);
-                $montant = (float) ($d->montant_total ?? max(0, round($qte * $pu - $remLine, 2)));
+                $remLine = $isCancelledSale ? 0.0 : (float) ($d->remise ?? 0);
+                $montant = $isCancelledSale ? 0.0 : round((float) ($d->montant_total ?? max(0, round($qteActive * $pu - $remLine, 2))), 0);
                 $cout = null;
                 $benefice = null;
                 if ($canSeeProfit) {
                     $facteur = max(0.001, (float) ($d->quantite_conditionnement ?: 1));
-                    $qteBase = round($qte * $facteur, 3);
+                    $qteBase = round($qteActive * $facteur, 3);
                     $paBase = $d->produit_id === null
                         ? (float) ($d->prix_achat_unitaire ?? 0)
                         : ($prixHistoriques[$v->id . ':' . $d->produit_id]
                             ?? (float) ($stocksPrixAchat[$d->produit_id] ?? 0));
-                    $cout = round($qteBase * $paBase, 2);
-                    $benefice = round($montant - $cout, 2);
+                    $cout = $isCancelledSale ? 0.0 : round($qteBase * $paBase, 0);
+                    $benefice = $isCancelledSale ? 0.0 : round($montant - $cout, 0);
                 }
                 $details[] = [
                     'date' => $dateStr,
                     'source' => 'Caisse',
                     'reference' => 'VTE-' . str_pad((string) $v->id, 5, '0', STR_PAD_LEFT),
                     'libelle' => $d->designation ?: ($d->produit?->nom ?? 'Article'),
-                    'quantite' => $qte,
-                    'annulation' => 0.0,
-                    'quantite_nette' => $qte,
+                    'quantite' => $qteBrute,
+                    'annulation' => $qteAnnul,
+                    'quantite_nette' => $qteActive,
                     'prix_unitaire' => $pu,
                     'montant' => $montant,
                     'cout_achat' => $cout,
                     'benefice_net' => $benefice,
-                    'livreur_nom' => '—',
+                    'livreur_nom' => $d->livreur_nom ?: '—',
                     'client_nom' => $clientNom,
                 ];
             }
@@ -887,6 +1259,161 @@ class PersonnelController extends Controller
             $g['livreur_nom'] = !empty($g['_livreurs']) ? implode(', ', $g['_livreurs']) : '—';
             $g['client_nom'] = !empty($g['_clients']) ? implode(', ', $g['_clients']) : '—';
             unset($g['_refs'], $g['_livreurs'], $g['_clients']);
+            return $g;
+        }, $grouped));
+
+        usort($consolidated, fn ($a, $b) => strcmp($b['date'], $a['date']) ?: ($b['montant'] <=> $a['montant']) ?: strcasecmp($a['libelle'], $b['libelle']));
+
+        return $consolidated;
+    }
+
+    /**
+     * Liste détaillée et consolidée des marchandises confiées pour livraison à un livreur donné.
+     */
+    private function fetchPersonnelDeliveryDetails(int $boutiqueId, Personnel $personnel, ?string $startDate, ?string $endDate): array
+    {
+        $details = [];
+
+        $suiviLignes = SuiviLivraisonLigne::query()
+            ->with('suivi:id,reference,date_suivi,statut')
+            ->where('boutique_id', $boutiqueId)
+            ->where('livreur_id', $personnel->id)
+            ->whereHas('suivi', function ($q) use ($boutiqueId, $startDate, $endDate) {
+                $q->where('boutique_id', $boutiqueId)
+                    ->when($startDate, fn ($sq) => $sq->whereDate('date_suivi', '>=', $startDate))
+                    ->when($endDate, fn ($sq) => $sq->whereDate('date_suivi', '<=', $endDate));
+            })
+            ->get();
+
+        foreach ($suiviLignes as $l) {
+            $isAnnule = ($l->suivi?->statut === 'annule');
+            $qte = (float) $l->quantite;
+            $annul = $isAnnule ? $qte : (float) $l->annulation;
+            $qteNette = $isAnnule ? 0.0 : (float) $l->quantite_nette;
+            $pu = (float) $l->prix_unitaire;
+            $montant = $isAnnule ? 0.0 : round((float) $l->montant, 0);
+
+            $details[] = [
+                'date' => $l->suivi?->date_suivi ? Carbon::parse($l->suivi->date_suivi)->format('Y-m-d') : '',
+                'source' => 'Suivi',
+                'reference' => $l->suivi?->reference ?? '—',
+                'libelle' => $l->libelle,
+                'quantite' => $qte,
+                'annulation' => $annul,
+                'quantite_nette' => $qteNette,
+                'prix_unitaire' => $pu,
+                'montant' => $montant,
+                'vendeur_nom' => $l->vendeur_nom ?: '—',
+                'livreur_nom' => $l->livreur_nom ?: $personnel->nom,
+                'client_nom' => '—',
+            ];
+        }
+
+        // Lignes de ventes POS normales assignées à ce livreur (exclut les ventes converties de suivi déjà comptées ci-dessus)
+        $posLines = DetailVente::query()
+            ->with(['vente.client:id,nom', 'produit:id,nom', 'vendeur:id,nom'])
+            ->whereHas('vente', function ($vq) use ($boutiqueId, $startDate, $endDate, $personnel) {
+                $vq->where('boutique_id', $boutiqueId)
+                    ->whereIn('statut', ['validee', 'payee', 'credit', 'annulee', 'Credit annule'])
+                    ->where(function ($q) {
+                        $q->whereNull('source_type')->orWhere('source_type', '!=', 'suivi_livraison');
+                    })
+                    ->whereNull('suivi_livraison_id')
+                    ->when($startDate, fn ($q) => $q->whereDate('date_vente', '>=', $startDate))
+                    ->when($endDate, fn ($q) => $q->whereDate('date_vente', '<=', $endDate))
+                    ->where(function ($q) use ($personnel) {
+                        $q->where('livreur_id', $personnel->id)
+                            ->orWhereHas('detailVentes', fn ($dq) => $dq->where('livreur_id', $personnel->id));
+                    });
+            })
+            ->where(function ($dq) use ($personnel) {
+                $dq->where('livreur_id', $personnel->id)
+                    ->orWhere(function ($sub) use ($personnel) {
+                        $sub->whereNull('livreur_id')
+                            ->whereHas('vente', fn ($vq) => $vq->where('livreur_id', $personnel->id));
+                    });
+            })
+            ->get();
+
+        foreach ($posLines as $d) {
+            $v = $d->vente;
+            if (!$v) {
+                continue;
+            }
+            $isCancelled = in_array($v->statut, ['annulee', 'Credit annule'], true);
+            $qteActive = $isCancelled ? 0.0 : (float) $d->quantite;
+            $qteAnnul = (float) ($d->quantite_annulee ?? 0);
+            if ($isCancelled && $qteAnnul <= 0) {
+                $qteAnnul = (float) $d->quantite;
+            }
+            $pu = (float) ($d->prix_unitaire ?? 0);
+            $remLine = $isCancelled ? 0.0 : (float) ($d->remise ?? 0);
+            $montant = $isCancelled ? 0.0 : round((float) ($d->montant_total ?? max(0, round($qteActive * $pu - $remLine, 2))), 0);
+
+            $details[] = [
+                'date' => $v->date_vente ? Carbon::parse($v->date_vente)->format('Y-m-d') : '',
+                'source' => 'Caisse',
+                'reference' => 'VTE-' . str_pad((string) $v->id, 5, '0', STR_PAD_LEFT),
+                'libelle' => $d->designation ?: ($d->produit?->nom ?? 'Article'),
+                'quantite' => round($qteActive + $qteAnnul, 3),
+                'annulation' => $qteAnnul,
+                'quantite_nette' => $qteActive,
+                'prix_unitaire' => $pu,
+                'montant' => $montant,
+                'vendeur_nom' => $d->vendeur_nom ?: ($d->vendeur?->nom ?? '—'),
+                'livreur_nom' => $d->livreur_nom ?: $personnel->nom,
+                'client_nom' => $v->client?->nom ?: ($v->client_nom ?: 'Client de passage'),
+            ];
+        }
+
+        // Regrouper les marchandises identiques à la même date (même source & prix unitaire)
+        $grouped = [];
+        foreach ($details as $row) {
+            $normalizedLabel = mb_strtolower(preg_replace('/\s+/u', ' ', trim((string) ($row['libelle'] ?? ''))), 'UTF-8');
+            $priceKey = number_format((float) ($row['prix_unitaire'] ?? 0), 2, '.', '');
+            $key = ($row['date'] ?? '') . '|' . ($row['source'] ?? '') . '|' . $normalizedLabel . '|' . $priceKey;
+
+            if (!isset($grouped[$key])) {
+                $grouped[$key] = [
+                    'date' => $row['date'],
+                    'source' => $row['source'],
+                    'reference' => $row['reference'],
+                    'libelle' => $row['libelle'],
+                    'quantite' => round((float) $row['quantite'], 3),
+                    'annulation' => round((float) $row['annulation'], 3),
+                    'quantite_nette' => round((float) $row['quantite_nette'], 3),
+                    'prix_unitaire' => (float) $row['prix_unitaire'],
+                    'montant' => round((float) $row['montant'], 0),
+                    'vendeur_nom' => $row['vendeur_nom'],
+                    'livreur_nom' => $row['livreur_nom'],
+                    'client_nom' => $row['client_nom'],
+                    '_refs' => ($row['reference'] && !in_array($row['reference'], ['-', '—'], true)) ? [$row['reference']] : [],
+                    '_vendeurs' => ($row['vendeur_nom'] && !in_array($row['vendeur_nom'], ['-', '—'], true)) ? [$row['vendeur_nom']] : [],
+                    '_clients' => ($row['client_nom'] && !in_array($row['client_nom'], ['-', '—'], true)) ? [$row['client_nom']] : [],
+                ];
+            } else {
+                $grouped[$key]['quantite'] = round($grouped[$key]['quantite'] + (float) $row['quantite'], 3);
+                $grouped[$key]['annulation'] = round($grouped[$key]['annulation'] + (float) $row['annulation'], 3);
+                $grouped[$key]['quantite_nette'] = round($grouped[$key]['quantite_nette'] + (float) $row['quantite_nette'], 3);
+                $grouped[$key]['montant'] = round($grouped[$key]['montant'] + (float) $row['montant'], 0);
+
+                if ($row['reference'] && !in_array($row['reference'], ['-', '—'], true) && !in_array($row['reference'], $grouped[$key]['_refs'], true)) {
+                    $grouped[$key]['_refs'][] = $row['reference'];
+                }
+                if ($row['vendeur_nom'] && !in_array($row['vendeur_nom'], ['-', '—'], true) && !in_array($row['vendeur_nom'], $grouped[$key]['_vendeurs'], true)) {
+                    $grouped[$key]['_vendeurs'][] = $row['vendeur_nom'];
+                }
+                if ($row['client_nom'] && !in_array($row['client_nom'], ['-', '—'], true) && !in_array($row['client_nom'], $grouped[$key]['_clients'], true)) {
+                    $grouped[$key]['_clients'][] = $row['client_nom'];
+                }
+            }
+        }
+
+        $consolidated = array_values(array_map(function ($g) {
+            $g['reference'] = !empty($g['_refs']) ? implode(', ', $g['_refs']) : '—';
+            $g['vendeur_nom'] = !empty($g['_vendeurs']) ? implode(', ', $g['_vendeurs']) : '—';
+            $g['client_nom'] = !empty($g['_clients']) ? implode(', ', $g['_clients']) : '—';
+            unset($g['_refs'], $g['_vendeurs'], $g['_clients']);
             return $g;
         }, $grouped));
 

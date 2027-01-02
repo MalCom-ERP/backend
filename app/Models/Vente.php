@@ -23,6 +23,7 @@ class Vente extends Model
         'monnaie_rendue' => 'float',
         'details_paiement' => 'array',
         'is_volee' => 'boolean',
+        'total_qte_annulee' => 'float',
     ];
     // On definit la relation entre les ventes et les produits
     public function produit()
@@ -48,6 +49,16 @@ class Vente extends Model
     public function personnel()
     {
         return $this->belongsTo(Personnel::class, 'personnel_id');
+    }
+
+    public function livreur()
+    {
+        return $this->belongsTo(Personnel::class, 'livreur_id');
+    }
+
+    public function suiviLivraison()
+    {
+        return $this->belongsTo(SuiviLivraison::class, 'suivi_livraison_id');
     }
 
     // On definit la relation entre les ventes et la detailVente:

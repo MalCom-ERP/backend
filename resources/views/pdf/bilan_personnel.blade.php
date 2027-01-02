@@ -98,8 +98,18 @@
                         <div class="font-bold text-dark">{{ $r['nom'] }}</div>
                         <div class="text-xs text-muted">{{ $r['fonction_label'] }}@if(!empty($r['telephone'])) · {{ $r['telephone'] }}@endif</div>
                     </td>
-                    <td class="text-center">{{ $r['nb_ventes_suivi'] }}</td>
-                    <td class="text-center">{{ $r['nb_ventes_pos'] }}</td>
+                    <td class="text-center">
+                        {{ $r['nb_ventes_suivi'] }}
+                        @if(($r['articles_annules_suivi'] ?? 0) > 0)
+                            <div class="text-xs" style="color: #be123c;">-{{ $fmtQty($r['articles_annules_suivi']) }} ann.</div>
+                        @endif
+                    </td>
+                    <td class="text-center">
+                        {{ $r['nb_ventes_pos'] }}
+                        @if(($r['articles_annules_pos'] ?? 0) > 0)
+                            <div class="text-xs" style="color: #be123c;">-{{ $fmtQty($r['articles_annules_pos']) }} ann.</div>
+                        @endif
+                    </td>
                     <td class="text-center font-bold">{{ $fmtQty($r['total_articles']) }}</td>
                     <td class="text-center">{{ $r['nb_livraisons'] }}</td>
                     <td class="text-right">{{ number_format($r['montant_suivi'], 0, ',', ' ') }}</td>
@@ -152,6 +162,61 @@
                         </tr>
                     @endforeach
                 </tbody>
+            </table>
+        </div>
+    @endif
+
+    {{-- Marchandises confiées pour livraison si un livreur / vendeur-livreur est sélectionné --}}
+    @if(!empty($selected_personnel) && !empty($livraisons_details))
+        @php
+            $livTotQte = array_sum(array_map(fn ($x) => (float) ($x['quantite'] ?? 0), $livraisons_details));
+            $livTotAnnul = array_sum(array_map(fn ($x) => (float) ($x['annulation'] ?? 0), $livraisons_details));
+            $livTotNet = array_sum(array_map(fn ($x) => (float) ($x['quantite_nette'] ?? 0), $livraisons_details));
+            $livTotMontant = array_sum(array_map(fn ($x) => (float) ($x['montant'] ?? 0), $livraisons_details));
+        @endphp
+        <div style="margin-top: 14px;">
+            <div style="font-size: 8.5pt; font-weight: 900; text-transform: uppercase; color: {{ $s }}; margin-bottom: 5px;">
+                Marchandises confiées pour livraison à {{ $selected_personnel->nom }} ({{ count($livraisons_details) }} ligne(s))
+            </div>
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th style="width: 9%;">Date</th>
+                        <th style="width: 8%;">Source</th>
+                        <th style="width: 11%;">Référence</th>
+                        <th style="width: 24%;">Marchandise / Libellé</th>
+                        <th class="text-center" style="width: 7%;">Qté</th>
+                        <th class="text-center" style="width: 7%;">Annul.</th>
+                        <th class="text-right" style="width: 10%;">P.U. ({{ $devise }})</th>
+                        <th class="text-right" style="width: 12%;">Montant ({{ $devise }})</th>
+                        <th style="width: 12%;">Vendeur</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach ($livraisons_details as $ld)
+                        <tr>
+                            <td>{{ !empty($ld['date']) ? \Carbon\Carbon::parse($ld['date'])->format('d/m/Y') : '—' }}</td>
+                            <td>{{ $ld['source'] ?? 'Suivi' }}</td>
+                            <td style="font-family: 'DejaVu Sans Mono', monospace; font-size: 7pt;">{{ $ld['reference'] ?? '—' }}</td>
+                            <td class="font-bold">{{ $ld['libelle'] ?? '—' }}</td>
+                            <td class="text-center">{{ $fmtQty($ld['quantite'] ?? 0) }}</td>
+                            <td class="text-center">{{ (float) ($ld['annulation'] ?? 0) > 0 ? $fmtQty($ld['annulation']) : '—' }}</td>
+                            <td class="text-right">{{ number_format($ld['prix_unitaire'] ?? 0, 0, ',', ' ') }}</td>
+                            <td class="text-right font-bold">{{ number_format($ld['montant'] ?? 0, 0, ',', ' ') }}</td>
+                            <td>{{ $ld['vendeur_nom'] ?? '—' }}</td>
+                        </tr>
+                    @endforeach
+                </tbody>
+                <tfoot>
+                    <tr style="background: #f1f5f9; font-weight: 900;">
+                        <td colspan="4" class="text-right uppercase" style="font-size: 7.5pt;">Total marchandises confiées (Net : {{ $fmtQty($livTotNet) }} art.)</td>
+                        <td class="text-center">{{ $fmtQty($livTotQte) }}</td>
+                        <td class="text-center" style="color: #be123c;">{{ $livTotAnnul > 0 ? $fmtQty($livTotAnnul) : '—' }}</td>
+                        <td class="text-right">—</td>
+                        <td class="text-right" style="color: {{ $p }};">{{ number_format($livTotMontant, 0, ',', ' ') }}</td>
+                        <td></td>
+                    </tr>
+                </tfoot>
             </table>
         </div>
     @endif

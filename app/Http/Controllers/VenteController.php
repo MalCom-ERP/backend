@@ -14,6 +14,9 @@ use App\Models\DetailVente;
 use App\Models\FactureVente;
 use App\Models\BonEnlevement;
 use App\Models\BonEnlevementDetail;
+use App\Models\Personnel;
+use App\Models\SuiviLivraison;
+use App\Models\SuiviLivraisonLigne;
 use Illuminate\Http\Request;
 use App\Models\PaiementCredit;
 use App\Services\BoutiqueCacheService;
@@ -144,6 +147,7 @@ class VenteController extends Controller
 
             $existingDetails = DetailVente::where('vente_id', $venteId)->get()->keyBy('id');
             $handledDetailIds = [];
+            $suiviTouched = false;
 
             foreach ($request->produits as $produitData) {
                 $detailId = !empty($produitData['detail_id'])
@@ -261,8 +265,45 @@ class VenteController extends Controller
                     }
 
                     if ($nouvelleQte <= 0) {
+                        if ($detailVente->suivi_livraison_ligne_id && $difference > 0) {
+                            $sLine = SuiviLivraisonLigne::find($detailVente->suivi_livraison_ligne_id);
+                            if ($sLine) {
+                                $sLine->annulation = round((float) $sLine->annulation + $difference, 3);
+                                $sLine->quantite_nette = round(max(0, (float) $sLine->quantite - (float) $sLine->annulation), 3);
+                                $sLine->montant = round((float) $sLine->quantite_nette * (float) $sLine->prix_unitaire, 2);
+                                $sLine->save();
+                                $suiviTouched = true;
+                            }
+                        } elseif ($difference > 0) {
+                            $vente->total_qte_annulee = round((float) ($vente->total_qte_annulee ?? 0) + $difference, 3);
+                        }
                         $detailVente->delete();
                     } else {
+                        if ($detailVente->suivi_livraison_ligne_id && $difference != 0) {
+                            $sLine = SuiviLivraisonLigne::find($detailVente->suivi_livraison_ligne_id);
+                            if ($sLine) {
+                                if ($difference > 0) {
+                                    $sLine->annulation = round((float) $sLine->annulation + $difference, 3);
+                                } else {
+                                    $inc = abs($difference);
+                                    $reductAnnul = min((float) $sLine->annulation, $inc);
+                                    $sLine->annulation = round(max(0, (float) $sLine->annulation - $reductAnnul), 3);
+                                    $extraQty = $inc - $reductAnnul;
+                                    if ($extraQty > 0) {
+                                        $sLine->quantite = round((float) $sLine->quantite + $extraQty, 3);
+                                    }
+                                }
+                                $sLine->quantite_nette = round(max(0, (float) $sLine->quantite - (float) $sLine->annulation), 3);
+                                if ($nouveauPrixU !== null) {
+                                    $sLine->prix_unitaire = $nouveauPrixU;
+                                }
+                                $sLine->montant = round((float) $sLine->quantite_nette * (float) $sLine->prix_unitaire, 2);
+                                $sLine->save();
+                                $suiviTouched = true;
+                            }
+                        } elseif ($difference > 0) {
+                            $detailVente->quantite_annulee = round((float) ($detailVente->quantite_annulee ?? 0) + $difference, 3);
+                        }
                         if (isset($produitData['designation']) && trim((string) $produitData['designation']) !== '') {
                             $detailVente->designation = trim((string) $produitData['designation']);
                         }
@@ -302,6 +343,12 @@ class VenteController extends Controller
                         ? trim((string) $produitData['reference_libre'])
                         : null;
 
+                    $lineVendeurId = !empty($produitData['vendeur_id']) ? (int) $produitData['vendeur_id'] : ($vente->personnel_id ? (int) $vente->personnel_id : null);
+                    $lineLivreurId = !empty($produitData['livreur_id']) ? (int) $produitData['livreur_id'] : ($vente->livreur_id ? (int) $vente->livreur_id : null);
+                    $lineVendeurNom = $lineVendeurId ? Personnel::where('id', $lineVendeurId)->value('nom') : null;
+                    $lineLivreurNom = $lineLivreurId ? Personnel::where('id', $lineLivreurId)->value('nom') : null;
+                    $newSuiviLineId = null;
+
                     if ($isHorsStock) {
                         $designation = trim((string) ($produitData['designation'] ?? ($produitData['nom'] ?? '')));
                         if ($designation === '') {
@@ -309,14 +356,41 @@ class VenteController extends Controller
                         }
                         $prixAchatU = max(0, round((float) ($produitData['prix_achat_unitaire'] ?? ($produitData['prix_achat'] ?? 0)), 2));
 
+                        if ($vente->suivi_livraison_id) {
+                            $newSuiviLine = SuiviLivraisonLigne::create([
+                                'suivi_livraison_id' => $vente->suivi_livraison_id,
+                                'boutique_id' => $boutique_id,
+                                'ordre' => ((int) SuiviLivraisonLigne::where('suivi_livraison_id', $vente->suivi_livraison_id)->max('ordre')) + 1,
+                                'produit_id' => null,
+                                'libelle' => $designation,
+                                'quantite' => $nouvelleQte,
+                                'annulation' => 0,
+                                'quantite_nette' => $nouvelleQte,
+                                'prix_unitaire' => $prixU,
+                                'montant' => $montantLigne,
+                                'vendeur_id' => $lineVendeurId,
+                                'vendeur_nom' => $lineVendeurNom,
+                                'livreur_id' => $lineLivreurId,
+                                'livreur_nom' => $lineLivreurNom,
+                            ]);
+                            $newSuiviLineId = $newSuiviLine->id;
+                            $suiviTouched = true;
+                        }
+
                         DetailVente::create([
                             'vente_id' => $vente->id,
                             'produit_id' => null,
+                            'vendeur_id' => $lineVendeurId,
+                            'vendeur_nom' => $lineVendeurNom,
+                            'livreur_id' => $lineLivreurId,
+                            'livreur_nom' => $lineLivreurNom,
+                            'suivi_livraison_ligne_id' => $newSuiviLineId,
                             'designation' => $designation,
                             'reference_libre' => $refLibre,
                             'prix_achat_unitaire' => $prixAchatU,
                             'quantite' => $nouvelleQte,
                             'quantite_restante' => $nouvelleQte,
+                            'quantite_annulee' => 0,
                             'prix_base' => $prixU,
                             'surplus_unitaire' => 0,
                             'surplus' => 0,
@@ -378,13 +452,40 @@ class VenteController extends Controller
                         $surplusLigne = round($surplusU * $nouvelleQte, 2);
                         $designation = trim((string) ($produitData['designation'] ?? '')) ?: $produitModel->nom;
 
+                        if ($vente->suivi_livraison_id) {
+                            $newSuiviLine = SuiviLivraisonLigne::create([
+                                'suivi_livraison_id' => $vente->suivi_livraison_id,
+                                'boutique_id' => $boutique_id,
+                                'ordre' => ((int) SuiviLivraisonLigne::where('suivi_livraison_id', $vente->suivi_livraison_id)->max('ordre')) + 1,
+                                'produit_id' => $produitId,
+                                'libelle' => $designation,
+                                'quantite' => $nouvelleQte,
+                                'annulation' => 0,
+                                'quantite_nette' => $nouvelleQte,
+                                'prix_unitaire' => $prixU,
+                                'montant' => $montantLigne,
+                                'vendeur_id' => $lineVendeurId,
+                                'vendeur_nom' => $lineVendeurNom,
+                                'livreur_id' => $lineLivreurId,
+                                'livreur_nom' => $lineLivreurNom,
+                            ]);
+                            $newSuiviLineId = $newSuiviLine->id;
+                            $suiviTouched = true;
+                        }
+
                         DetailVente::create([
                             'vente_id' => $vente->id,
                             'produit_id' => $produitId,
+                            'vendeur_id' => $lineVendeurId,
+                            'vendeur_nom' => $lineVendeurNom,
+                            'livreur_id' => $lineLivreurId,
+                            'livreur_nom' => $lineLivreurNom,
+                            'suivi_livraison_ligne_id' => $newSuiviLineId,
                             'designation' => $designation,
                             'reference_libre' => $refLibre,
                             'quantite' => $nouvelleQte,
                             'quantite_restante' => $nouvelleQte,
+                            'quantite_annulee' => 0,
                             'prix_base' => $basePrice,
                             'surplus_unitaire' => $surplusU,
                             'surplus' => $surplusLigne,
@@ -454,6 +555,18 @@ class VenteController extends Controller
                         'description' => "Retour Client (Audit) sur Vente #{$venteId}",
                         'date' => $effectiveDate,
                     ]);
+                }
+                if ($removedDetail->suivi_livraison_ligne_id) {
+                    $sLine = SuiviLivraisonLigne::find($removedDetail->suivi_livraison_ligne_id);
+                    if ($sLine) {
+                        $sLine->annulation = round((float) $sLine->annulation + (float) $removedDetail->quantite, 3);
+                        $sLine->quantite_nette = round(max(0, (float) $sLine->quantite - (float) $sLine->annulation), 3);
+                        $sLine->montant = round((float) $sLine->quantite_nette * (float) $sLine->prix_unitaire, 2);
+                        $sLine->save();
+                        $suiviTouched = true;
+                    }
+                } else {
+                    $vente->total_qte_annulee = round((float) ($vente->total_qte_annulee ?? 0) + (float) $removedDetail->quantite, 3);
                 }
                 $removedDetail->delete();
             }
@@ -560,6 +673,13 @@ class VenteController extends Controller
                 ]);
             }
 
+            if ($suiviTouched && $vente->suivi_livraison_id) {
+                $this->recalculateSuiviTotals((int) $vente->suivi_livraison_id);
+            }
+            if ($vente->isDirty('total_qte_annulee')) {
+                $vente->save();
+            }
+
             DB::commit();
             BoutiqueCacheService::bump($boutique_id, ['ventes', 'produits', 'dashboard', 'clients']);
             \App\Services\AuditLogService::record('ventes', 'update', "Rectification de la vente #{$vente->id} (nouveau montant : {$montantFinalApresRemise})", [
@@ -575,7 +695,7 @@ class VenteController extends Controller
                 'nouveau_surplus' => $nouveauSurplusTotal,
                 'date_vente' => $vente->date_vente,
                 'facture_id' => $factureIds->first(),
-                'vente' => $vente->fresh(['client', 'detailVentes.produit', 'user']),
+                'vente' => $vente->fresh(['client', 'personnel', 'livreur', 'suiviLivraison', 'detailVentes.produit', 'detailVentes.vendeur', 'detailVentes.livreur', 'user']),
             ], 200);
         } catch (\Exception $e) {
             DB::rollBack();
@@ -657,6 +777,25 @@ class VenteController extends Controller
         $vente->remise = 0;
         $vente->surplus = 0;
         $vente->save();
+
+        foreach ($vente->detailVentes as $d) {
+            if ($d->suivi_livraison_ligne_id) {
+                $sLine = SuiviLivraisonLigne::find($d->suivi_livraison_ligne_id);
+                if ($sLine) {
+                    $sLine->annulation = (float) $sLine->quantite;
+                    $sLine->quantite_nette = 0;
+                    $sLine->montant = 0;
+                    $sLine->save();
+                }
+            } else {
+                $d->quantite_annulee = round((float) ($d->quantite_annulee ?? 0) + (float) $d->quantite, 3);
+                $d->save();
+            }
+        }
+        if ($vente->suivi_livraison_id) {
+            $this->recalculateSuiviTotals((int) $vente->suivi_livraison_id);
+        }
+
         BoutiqueCacheService::bump($boutique_id, ['ventes', 'produits', 'dashboard']);
         \App\Services\AuditLogService::record('ventes', 'cancel', "Annulation de la vente #{$vente->id}", [
             'boutique_id' => (int) $boutique_id,
@@ -781,6 +920,24 @@ class VenteController extends Controller
             $vente->statut = 'annulee';
             $vente->save();
 
+            foreach ($vente->detailVentes as $d) {
+                if ($d->suivi_livraison_ligne_id) {
+                    $sLine = SuiviLivraisonLigne::find($d->suivi_livraison_ligne_id);
+                    if ($sLine) {
+                        $sLine->annulation = (float) $sLine->quantite;
+                        $sLine->quantite_nette = 0;
+                        $sLine->montant = 0;
+                        $sLine->save();
+                    }
+                } else {
+                    $d->quantite_annulee = round((float) ($d->quantite_annulee ?? 0) + (float) $d->quantite, 3);
+                    $d->save();
+                }
+            }
+            if ($vente->suivi_livraison_id) {
+                $this->recalculateSuiviTotals((int) $vente->suivi_livraison_id);
+            }
+
             DB::commit();
             BoutiqueCacheService::bump($boutique_id, ['ventes', 'produits', 'dashboard', 'clients']);
             \App\Services\AuditLogService::record('ventes', 'cancel', "Annulation complète de la vente #{$vente->id}", [
@@ -824,8 +981,12 @@ class VenteController extends Controller
 
         $query = Vente::with([
             'detailVentes.produit',
+            'detailVentes.vendeur:id,nom,fonction',
+            'detailVentes.livreur:id,nom,fonction',
             'user',
             'personnel',
+            'livreur:id,nom,fonction',
+            'suiviLivraison:id,reference,date_suivi',
             'client',
             'bonEnlevement.entrepot',
         ])->where('boutique_id', $boutiqueId);
@@ -855,7 +1016,8 @@ class VenteController extends Controller
                 if ($pid > 0) {
                     $pers = \App\Models\Personnel::where('boutique_id', $boutiqueId)->find($pid);
                     $query->where(function ($vq) use ($pid, $pers) {
-                        $vq->where('personnel_id', $pid);
+                        $vq->where('personnel_id', $pid)
+                            ->orWhereHas('detailVentes', fn ($dq) => $dq->where('vendeur_id', $pid));
                         if ($pers && $pers->user_id) {
                             $vq->orWhere(function ($q2) use ($pers) {
                                 $q2->whereNull('personnel_id')->where('user_id', $pers->user_id);
@@ -987,10 +1149,22 @@ class VenteController extends Controller
 
             $vente->setAttribute('articles_vendus_qte', round($articles, 3));
             $vente->setAttribute('montant_acquis', $montantAcquis);
+            $vente->setAttribute('is_suivi_sale', ($vente->source_type === 'suivi_livraison' || !empty($vente->suivi_livraison_id)));
+            $vNames = $vente->detailVentes->map(fn ($dv) => $dv->vendeur_nom ?: $dv->vendeur?->nom)->filter()->unique()->values()->all();
+            $lNames = $vente->detailVentes->map(fn ($dv) => $dv->livreur_nom ?: $dv->livreur?->nom)->filter()->unique()->values()->all();
+            if (empty($vNames) && $vente->personnel?->nom) {
+                $vNames = [$vente->personnel->nom];
+            }
+            if (empty($lNames) && $vente->livreur?->nom) {
+                $lNames = [$vente->livreur->nom];
+            }
+            $vente->setAttribute('vendeurs_noms', implode(', ', $vNames));
+            $vente->setAttribute('livreurs_noms', implode(', ', $lNames));
 
             if ($canSeeProfit) {
-                $vente->setAttribute('cout_achat_total', round($coutAchat, 2));
-                $vente->setAttribute('benefice_net', round($total - $coutAchat, 2));
+                $coutRounded = round($coutAchat, 0);
+                $vente->setAttribute('cout_achat_total', $coutRounded);
+                $vente->setAttribute('benefice_net', round($total - $coutRounded, 0));
             }
         }
 
@@ -1082,8 +1256,8 @@ class VenteController extends Controller
             'montant_facture' => round($montantFacture, 2),
             'montant_acquis' => round($montantAcquis, 2),
             'reste_credit' => $resteCredit,
-            'cout_achat' => $canSeeProfit ? round($coutAchat, 2) : null,
-            'benefice_net' => $canSeeProfit ? round($beneficeNet, 2) : null,
+            'cout_achat' => $canSeeProfit ? round($coutAchat, 0) : null,
+            'benefice_net' => $canSeeProfit ? round($beneficeNet, 0) : null,
             'taux_marge' => $canSeeProfit ? $tauxMarge : null,
             'par_moyen_paiement' => $parMoyen,
         ];
@@ -1491,12 +1665,38 @@ class VenteController extends Controller
         $boutique_id = $this->getBoutiqueId();
         $ventes = Vente::with([
             'detailVentes.produit',
+            'detailVentes.vendeur:id,nom,fonction',
+            'detailVentes.livreur:id,nom,fonction',
             'client',
-            'user'
+            'user',
+            'personnel',
+            'livreur:id,nom,fonction',
+            'suiviLivraison:id,reference,date_suivi',
         ])->where('id', $id)
             ->where('boutique_id', $boutique_id)
             ->get();
         return response()->json($ventes, 200);
+    }
+
+    private function recalculateSuiviTotals(int $suiviId): void
+    {
+        $suivi = SuiviLivraison::with('lignes')->find($suiviId);
+        if (!$suivi) {
+            return;
+        }
+        $totalMontant = 0.0;
+        $totalQteNette = 0.0;
+        $totalAnnul = 0.0;
+        foreach ($suivi->lignes as $l) {
+            $totalMontant += (float) $l->montant;
+            $totalQteNette += (float) $l->quantite_nette;
+            $totalAnnul += (float) $l->annulation;
+        }
+        $suivi->total_montant = round($totalMontant, 2);
+        $suivi->total_quantite_nette = round($totalQteNette, 3);
+        $suivi->total_annulations = round($totalAnnul, 3);
+        $suivi->statut = $totalQteNette <= 0 ? 'annule' : ($suivi->vente_id ? 'converti' : 'valide');
+        $suivi->save();
     }
 
     public function chiffre(Request $request)
